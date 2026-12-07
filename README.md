@@ -139,7 +139,7 @@ Manual steps:
 2. Select "Add from link", enter `https://github.com/pszypowicz/ampio-homeassistant` as the GitHub link, and pick Integration as the type if the Marketplace asks for one.
 3. Open Ampio, select Install, and restart Home Assistant when the Marketplace asks.
 
-Requires Home Assistant 2026.11.0 or newer. `ampio-mqtt` is installed automatically.
+Requires Home Assistant 2026.12.0 or newer. `ampio-mqtt` is installed automatically.
 
 ## Configuration
 
