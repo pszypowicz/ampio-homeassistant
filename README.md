@@ -139,7 +139,7 @@ Manual steps:
 2. Select "Add from link", enter `https://github.com/pszypowicz/ampio-homeassistant` as the GitHub link, and pick Integration as the type if the Marketplace asks for one.
 3. Open Ampio, select Install, and restart Home Assistant when the Marketplace asks.
 
-Requires Home Assistant 2026.11.0 or newer. `ampio-mqtt` is installed automatically.
+Requires Home Assistant 2026.12.0 or newer. `ampio-mqtt` is installed automatically.
 
 ## Configuration
 
@@ -178,10 +178,6 @@ If something else looks wrong, see [docs/faq.md](docs/faq.md). Each answer there
 - Scenes are read once at setup. A scene added in the app needs a reload.
 - A module you add in Ampio Designer while the integration runs gets its capability map from another description sweep. When the module has capability data after that sweep, its buzzer, its Unlock touch button, and its Backlight and Status light appear within seconds. When it has none, the module gets its sensors and its Identify button only, and a warning in the log says that the module has no capability data and that a reload sweeps again.
 - Two objects that carry the same name in Ampio Designer and share a room, or that have no room and sit on one module, cannot share an entity id, so one of the two takes Home Assistant's `_2` suffix. Give such a pair distinct names in Designer if you want to tell them apart by their ids.
-
-## Relationship to home-assistant/core
-
-An earlier form of this integration is submitted to `home-assistant/core` as [PR #179548](https://github.com/home-assistant/core/pull/179548). This repository leads that submission, and reports from real installs are what will make the upstream version worth merging.
 
 ## Disclaimer
 

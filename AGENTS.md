@@ -1,6 +1,6 @@
 # Working instructions for the Ampio integration
 
-This repo is the Ampio integration for Home Assistant, distributed as a custom repository through the Home Assistant Marketplace. It is the authoritative source. `home-assistant/core` PR #179548 is a possible future destination, not a constraint on today's design.
+This repo is the Ampio integration for Home Assistant, distributed as a custom repository through the Home Assistant Marketplace. It is the authoritative source.
 
 If you are about to make a change, read this whole file first.
 
@@ -9,7 +9,6 @@ If you are about to make a change, read this whole file first.
 - `custom_components/ampio/` is canonical. Nothing mirrors anything.
 - The integration talks to the M-SERV only through `ampio-mqtt`. Protocol knowledge belongs in the library, not here.
 - Design decisions answer to the users running this on real hardware. The quality rules below stand on their own merit; none of them is "because core would reject it".
-- Upstreaming later means a rewrite of the shape, not a copy. That cost was accepted deliberately on 2026-08-28, when `main` had already diverged from the core branch on every shared file.
 
 ## Quality rules
 
