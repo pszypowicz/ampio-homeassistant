@@ -147,9 +147,9 @@ DEFAULT_OBJECTS = (
         name="Temperatura",
         state="24.4",
     ),
-    # sfId 74 represents analog inputs within the documented M-SENS range
-    # 73-76 and matches the library's store fixtures. The identity table
-    # does not establish each measurement's sfId, so this representative
+    # sfId 74 is one of the M-SENS lin_wej classes (73, 74 and 75) and
+    # matches the library's store fixtures. The identity table does not
+    # establish each measurement's sfId, so this representative
     # assignment is unverified for individual measurements.
     make_object(
         37,
