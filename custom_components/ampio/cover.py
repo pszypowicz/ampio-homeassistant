@@ -208,12 +208,13 @@ class AmpioCover(AmpioEntity, CoverEntity):
         if current is None:
             return
         if target > current and obj.blocks_opening:
-            key = "cover_blocked_opening"
-        elif target < current and obj.blocks_closing:
-            key = "cover_blocked_closing"
-        else:
-            return
-        raise ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="cover_blocked_opening"
+            )
+        if target < current and obj.blocks_closing:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="cover_blocked_closing"
+            )
 
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:

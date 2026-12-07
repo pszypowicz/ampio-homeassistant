@@ -7,7 +7,9 @@ language file is held to the same keys and placeholders.
 
 Source contracts also require declarations for literal entity, device,
 and exception keys. File comparisons cannot catch a key missing from both
-files, which leaves entities or errors without their intended text.
+files, which leaves entities or errors without their intended text. In the
+other direction, every declared entity, device, and exception key must be
+one the code asks for, so a string outlives no entity and no error.
 """
 
 import ast
@@ -44,6 +46,21 @@ LANGUAGES: dict[str, frozenset[str]] = {
         }
     ),
 }
+
+# Exception keys that reach a raise through a variable rather than as a
+# literal, so the source scan cannot see them. The list stands in for the
+# scan: each key must be declared, and a declared key outside the list must
+# be raised with a literal.
+ROUTED_EXCEPTION_KEYS: frozenset[str] = frozenset(
+    {
+        # Each panel light sets _failure_key for the shared write path.
+        "backlight_command_failed",
+        "status_light_command_failed",
+        # The touch lock and unlock presses pass the key to _send.
+        "touch_lock_failed",
+        "touch_unlock_failed",
+    }
+)
 
 
 def _flatten(source: dict[str, Any], prefix: str = "") -> dict[str, str]:
@@ -228,7 +245,10 @@ def _requested_translation_keys(source: str) -> dict[str, set[str]]:
     """Collect literal entity and exception keys from declarations and calls.
 
     Dynamic keys are outside this scan. Exception calls pass both
-    ``translation_domain`` and a literal ``translation_key``.
+    ``translation_domain`` and a literal ``translation_key``. An entity
+    key comes from a call whose name ends in ``Description``, which takes
+    in an integration subclass such as ``AmpioCoverLockSensorDescription``,
+    or from an ``_attr_translation_key`` assignment.
     """
     keys: dict[str, set[str]] = {"entity": set(), "exceptions": set()}
     for node in ast.walk(ast.parse(source)):
@@ -241,7 +261,7 @@ def _requested_translation_keys(source: str) -> dict[str, set[str]]:
             )
             if any(kw.arg == "translation_domain" for kw in node.keywords):
                 section = "exceptions"
-            elif name.endswith("EntityDescription"):
+            elif name.endswith("Description"):
                 section = "entity"
             else:
                 continue
@@ -267,6 +287,30 @@ def _requested_translation_keys(source: str) -> dict[str, set[str]]:
     return keys
 
 
+def _declared(section: str) -> dict[str, Any]:
+    """One top-level section of ``strings.json``."""
+    declared: dict[str, Any] = json.loads(STRINGS.read_text(encoding="utf-8"))[section]
+    return declared
+
+
+def _requested_entity_keys(domain: str) -> set[str]:
+    """The literal entity keys the platform module of one domain asks for."""
+    path = PLATFORM_DIR / f"{domain}.py"
+    if not path.exists():
+        return set()
+    return _requested_translation_keys(path.read_text(encoding="utf-8"))["entity"]
+
+
+def _requested_exception_keys() -> set[str]:
+    """The literal exception keys every module in the integration raises."""
+    keys: set[str] = set()
+    for path in sorted(PLATFORM_DIR.glob("*.py")):
+        keys |= _requested_translation_keys(path.read_text(encoding="utf-8"))[
+            "exceptions"
+        ]
+    return keys
+
+
 def test_every_entity_translation_key_the_code_requests_is_declared() -> None:
     """A translation key a platform module asks for exists under its domain.
 
@@ -278,19 +322,13 @@ def test_every_entity_translation_key_the_code_requests_is_declared() -> None:
     a key assembled from anything other than a string literal; every
     entity translation key in this integration is a literal today.
     """
-    declared: dict[str, set[str]] = {
-        domain: set(names)
-        for domain, names in json.loads(STRINGS.read_text(encoding="utf-8"))[
-            "entity"
-        ].items()
-    }
+    declared = _declared("entity")
 
     missing: list[str] = []
     for platform in PLATFORMS:
         domain = platform.value
-        source = (PLATFORM_DIR / f"{domain}.py").read_text(encoding="utf-8")
         undeclared = sorted(
-            _requested_translation_keys(source)["entity"] - declared.get(domain, set())
+            _requested_entity_keys(domain) - set(declared.get(domain, {}))
         )
         missing.extend(f"entity.{domain}.{key}" for key in undeclared)
 
@@ -300,17 +338,63 @@ def test_every_entity_translation_key_the_code_requests_is_declared() -> None:
     )
 
 
+def test_every_declared_entity_translation_key_is_requested() -> None:
+    """Every entity name in strings.json is one its platform module asks for."""
+    unused: list[str] = []
+    for domain, names in _declared("entity").items():
+        stale = sorted(set(names) - _requested_entity_keys(domain))
+        unused.extend(f"entity.{domain}.{key}" for key in stale)
+
+    assert not unused, (
+        f"strings.json declares {unused}, but no {PLATFORM_DIR.name} platform "
+        f"module asks for them; remove them from every translation file"
+    )
+
+
 def test_every_exception_translation_key_the_code_requests_is_declared() -> None:
     """Every literal error key has a declared exception message."""
-    declared = set(json.loads(STRINGS.read_text(encoding="utf-8"))["exceptions"])
-    missing: set[str] = set()
-    for path in sorted(PLATFORM_DIR.glob("*.py")):
-        source = path.read_text(encoding="utf-8")
-        missing.update(_requested_translation_keys(source)["exceptions"] - declared)
+    missing = sorted(_requested_exception_keys() - set(_declared("exceptions")))
 
     assert not missing, (
-        f"strings.json declares no exception message for {sorted(missing)}. "
+        f"strings.json declares no exception message for {missing}. "
         "Add each key under 'exceptions' so errors show their translated message."
+    )
+
+
+def test_every_declared_exception_translation_key_is_raised() -> None:
+    """Every exception message is raised with a literal key or listed as routed."""
+    unused = sorted(
+        set(_declared("exceptions"))
+        - _requested_exception_keys()
+        - ROUTED_EXCEPTION_KEYS
+    )
+
+    assert not unused, (
+        f"strings.json declares the exception messages {unused}, but no "
+        f"module raises them with a literal key. Remove them from every "
+        f"translation file, or list a key in ROUTED_EXCEPTION_KEYS if it "
+        f"reaches the raise through a variable"
+    )
+
+
+def test_every_routed_exception_key_is_declared() -> None:
+    """Every key in ROUTED_EXCEPTION_KEYS has a declared exception message."""
+    missing = sorted(ROUTED_EXCEPTION_KEYS - set(_declared("exceptions")))
+
+    assert not missing, (
+        f"ROUTED_EXCEPTION_KEYS lists {missing}, but strings.json declares no "
+        f"exception message for them. Declare each one, or remove it from the "
+        f"list if no raise reaches it"
+    )
+
+
+def test_no_routed_exception_key_is_raised_with_a_literal() -> None:
+    """A key the scan sees as a literal stays out of ROUTED_EXCEPTION_KEYS."""
+    literal = sorted(ROUTED_EXCEPTION_KEYS & _requested_exception_keys())
+
+    assert not literal, (
+        f"ROUTED_EXCEPTION_KEYS lists {literal}, but the code raises them with "
+        f"a literal key, which the scan already sees; remove them from the list"
     )
 
 
@@ -367,6 +451,14 @@ def _requested_device_translation_keys(source: str) -> set[str]:
     return keys
 
 
+def _requested_device_keys() -> set[str]:
+    """The literal device keys every module in the integration asks for."""
+    keys: set[str] = set()
+    for path in sorted(PLATFORM_DIR.glob("*.py")):
+        keys |= _requested_device_translation_keys(path.read_text(encoding="utf-8"))
+    return keys
+
+
 def test_every_device_translation_key_the_code_requests_is_declared() -> None:
     """A device translation key the code asks for exists under 'device'.
 
@@ -377,15 +469,23 @@ def test_every_device_translation_key_the_code_requests_is_declared() -> None:
     the same two literal shapes, so it catches the one place this key is
     set today and any other module that starts setting one.
     """
-    declared = set(json.loads(STRINGS.read_text(encoding="utf-8"))["device"])
-
-    missing: list[str] = []
-    for path in sorted(PLATFORM_DIR.glob("*.py")):
-        source = path.read_text(encoding="utf-8")
-        undeclared = sorted(_requested_device_translation_keys(source) - declared)
-        missing.extend(f"device.{key}" for key in undeclared)
+    missing = sorted(
+        f"device.{key}" for key in _requested_device_keys() - set(_declared("device"))
+    )
 
     assert not missing, (
         f"strings.json declares no device name for {missing}; add it under "
         f"'device' so the device does not fall back to showing its raw id"
+    )
+
+
+def test_every_declared_device_translation_key_is_requested() -> None:
+    """Every device name in strings.json is one a module asks for."""
+    unused = sorted(
+        f"device.{key}" for key in set(_declared("device")) - _requested_device_keys()
+    )
+
+    assert not unused, (
+        f"strings.json declares {unused}, but no module asks for them; remove "
+        f"them from every translation file"
     )

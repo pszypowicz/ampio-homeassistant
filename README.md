@@ -179,10 +179,6 @@ If something else looks wrong, see [docs/faq.md](docs/faq.md). Each answer there
 - A module you add in Ampio Designer while the integration runs gets its capability map from another description sweep. When the module has capability data after that sweep, its buzzer, its Unlock touch button, and its Backlight and Status light appear within seconds. When it has none, the module gets its sensors and its Identify button only, and a warning in the log says that the module has no capability data and that a reload sweeps again.
 - Two objects that carry the same name in Ampio Designer and share a room, or that have no room and sit on one module, cannot share an entity id, so one of the two takes Home Assistant's `_2` suffix. Give such a pair distinct names in Designer if you want to tell them apart by their ids.
 
-## Relationship to home-assistant/core
-
-An earlier form of this integration is submitted to `home-assistant/core` as [PR #179548](https://github.com/home-assistant/core/pull/179548). This repository leads that submission, and reports from real installs are what will make the upstream version worth merging.
-
 ## Disclaimer
 
 This integration is an independent, best-effort project and has no affiliation with Ampio. Use it at your own risk. It commands real hardware, and a wrong command moves real devices.
