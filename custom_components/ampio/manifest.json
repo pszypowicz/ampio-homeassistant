@@ -23,5 +23,5 @@
     "ampio-mqtt==0.80.1"
   ],
   "single_config_entry": true,
-  "version": "0.0.61"
+  "version": "0.0.62"
 }
