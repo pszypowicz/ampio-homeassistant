@@ -140,12 +140,9 @@ MODULE_SENSOR_DESCRIPTIONS: Final = (
     ),
 )
 
-# The open key family of the integer sensor slots (bit 8, bit 16, sbit 16,
-# bit 32), the shape an M-CON-485 gives a Modbus reading. The kind fixes
-# no unit, so the entity reads the one Designer stores on the object. The
-# other open family, ``analog_``, stays excluded: a linear input with an
-# interpretation the library does not know is a gap in the classification
-# tables, not a Designer choice.
+# Integer slots and linear inputs outside the M-SENS measurement map use
+# the value_ key family. The kind fixes no unit, so the entity reads the
+# one Designer stores on the object.
 VALUE_KEY_PREFIX = "value_"
 
 

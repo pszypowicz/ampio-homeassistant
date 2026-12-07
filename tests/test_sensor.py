@@ -93,16 +93,9 @@ async def _push_value(
 
 
 def test_sensor_kind_vocabulary_is_mapped_or_excluded() -> None:
-    """A library upgrade that adds a kind fails here instead of dropping entities.
-
-    The metadata-less generic "value" kind is deliberately not exposed. Of
-    the two open key families, the integer slots (``value_``) map to the
-    value sensor and the unknown analog inputs (``analog_``) stay excluded;
-    a new key or prefix forces a mapping decision.
-    """
+    """Static kinds are mapped or excluded, and value_ is the only open family."""
     assert SENSOR_KIND_KEYS - {"value"} == SENSOR_DESCRIPTIONS.keys()
-    assert VALUE_KEY_PREFIX in SENSOR_KIND_KEY_PREFIXES
-    assert set(SENSOR_KIND_KEY_PREFIXES) - {VALUE_KEY_PREFIX} == {"analog_"}
+    assert SENSOR_KIND_KEY_PREFIXES == (VALUE_KEY_PREFIX,)
 
 
 @pytest.mark.usefixtures("mock_client")
@@ -188,6 +181,35 @@ async def test_value_sensor_reads_the_designer_unit(
     assert energy.attributes["unit_of_measurement"] == "kWh"
     assert energy.attributes["device_class"] == "energy"
     assert energy.attributes["state_class"] == "total_increasing"
+
+
+async def test_non_msens_linear_input_reads_the_designer_unit(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A bridged linear input uses its Designer unit without a humidity class."""
+    obj = make_object(
+        202,
+        "lin_wej",
+        1,
+        leaf_id="0_cb8f_1003_0_0",
+        funkcja=1,
+        name="Current",
+        state="0.37",
+        url="A",
+    )
+    assert obj.kind.key == "value_1"
+    mock_client.objects[obj.id] = obj
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(entity_id_of(hass, "sensor", unique_id(obj.id)))
+    assert state is not None
+    assert state.state == "0.37"
+    assert state.attributes["unit_of_measurement"] == "A"
+    assert state.attributes["device_class"] == "current"
+    assert state.attributes["state_class"] == "measurement"
 
 
 @pytest.mark.usefixtures("mock_client")
@@ -320,19 +342,20 @@ async def test_broker_availability_flips_entities(
 
 
 @pytest.mark.parametrize(
-    "extra",
+    ("extra", "expected_kind"),
     [
         pytest.param(
             make_object(
                 202,
-                "lin_wej",
-                9,
-                # sfId 74 is the default fixture's representative analog value.
+                # A type the library has no profile for is the generic value.
+                "unknown_type",
+                0,
                 leaf_id="0_cb8f_74_0_10",
                 funkcja=7,
                 name="Status",
                 state="42.0",
             ),
+            "value",
             id="kind-without-description",
         ),
         pytest.param(
@@ -345,6 +368,7 @@ async def test_broker_availability_flips_entities(
                 name="Relay",
                 state="1",
             ),
+            "relay",
             id="not-a-sensor",
         ),
     ],
@@ -355,8 +379,10 @@ async def test_unexposable_objects_are_skipped(
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     extra: AmpioObject,
+    expected_kind: str,
 ) -> None:
     """Kinds outside the sensor table produce no sensor entity."""
+    assert extra.kind.key == expected_kind
     mock_client.objects[extra.id] = extra
 
     await setup_integration(hass, mock_config_entry)
