@@ -10,6 +10,23 @@ and exception keys. File comparisons cannot catch a key missing from both
 files, which leaves entities or errors without their intended text. In the
 other direction, every declared entity, device, and exception key must be
 one the code asks for, so a string outlives no entity and no error.
+
+The source scans read literal keys alone. A key that reaches its call
+through a variable, a module constant, or an f-string is invisible to
+them, and so is an entity description built by a call whose name does not
+end in ``Description``. When strings.json declares such a key, the reverse
+contracts fail and name it. When it declares nothing, both directions
+pass, and no test reports the missing string.
+
+The service strings are held to ``services.yaml`` in both directions,
+because hassfest checks them for core integrations alone.
+
+The ``issues``, ``config``, and ``options`` sections are not compared,
+because their keys reach Home Assistant through variables, module
+constants, and core's own flow helpers, which a literal scan cannot read.
+hassfest checks that a selector key ``services.yaml`` names is declared,
+and nothing checks the reverse. Translation sub-keys, such as an entity's
+``state`` children, are not compared either.
 """
 
 import ast
@@ -19,6 +36,7 @@ import string
 from typing import Any
 
 import pytest
+import yaml
 
 from custom_components.ampio.const import PLATFORMS
 
@@ -27,6 +45,7 @@ STRINGS = ROOT / "custom_components/ampio/strings.json"
 TRANSLATIONS = ROOT / "custom_components/ampio/translations"
 ENGLISH = TRANSLATIONS / "en.json"
 PLATFORM_DIR = ROOT / "custom_components/ampio"
+SERVICES = PLATFORM_DIR / "services.yaml"
 
 # A value of this shape points at a Home Assistant common string. The
 # hand-maintained file carries the resolved English text, so the two
@@ -347,7 +366,9 @@ def test_every_declared_entity_translation_key_is_requested() -> None:
 
     assert not unused, (
         f"strings.json declares {unused}, but no {PLATFORM_DIR.name} platform "
-        f"module asks for them; remove them from every translation file"
+        f"module asks for them with a literal key. Remove them from every "
+        f"translation file, or extend the scan if a module asks for one in a "
+        f"shape it does not read"
     )
 
 
@@ -488,4 +509,57 @@ def test_every_declared_device_translation_key_is_requested() -> None:
     assert not unused, (
         f"strings.json declares {unused}, but no module asks for them; remove "
         f"them from every translation file"
+    )
+
+
+def _service_owners() -> set[str]:
+    """Each service, field, and section ``services.yaml`` declares, by path.
+
+    A field whose schema carries ``fields`` is a section. Its own fields
+    are translated beside the plain ones, as Home Assistant reads them.
+    """
+    services: dict[str, Any] = yaml.safe_load(SERVICES.read_text(encoding="utf-8"))
+    owners: set[str] = set()
+    for service, schema in services.items():
+        owners.add(f"services.{service}")
+        for field, field_schema in (schema or {}).get("fields", {}).items():
+            if "fields" in field_schema:
+                owners.add(f"services.{service}.sections.{field}")
+                owners.update(
+                    f"services.{service}.fields.{inner}"
+                    for inner in field_schema["fields"]
+                )
+            else:
+                owners.add(f"services.{service}.fields.{field}")
+    return owners
+
+
+def test_every_service_in_services_yaml_is_translated() -> None:
+    """Each service has a name and a description, and each field a name."""
+    declared = set(_flatten(_declared("services"), "services."))
+    required: set[str] = set()
+    for owner in _service_owners():
+        required.add(f"{owner}.name")
+        # A service path is "services.<name>"; a field or a section is deeper.
+        if owner.count(".") == 1:
+            required.add(f"{owner}.description")
+
+    missing = sorted(required - declared)
+
+    assert not missing, (
+        f"strings.json declares no {missing}; add each one, because "
+        f"hassfest checks service strings for core integrations alone"
+    )
+
+
+def test_every_service_string_belongs_to_services_yaml() -> None:
+    """No service, field, or section in strings.json is missing from services.yaml."""
+    declared = _flatten(_declared("services"), "services.")
+    owners = {path.rsplit(".", 1)[0] for path in declared}
+
+    unused = sorted(owners - _service_owners())
+
+    assert not unused, (
+        f"strings.json translates {unused}, which services.yaml does not "
+        f"declare; remove them from every translation file"
     )
