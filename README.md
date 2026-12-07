@@ -127,6 +127,8 @@ The entity reports every number unfiltered, including the ones the M-SERV raises
 
 ## Installation
 
+<!-- ha-marketplace:exclude-start -->
+
 Ampio installs through the Marketplace that comes with Home Assistant. It is not in the Marketplace catalog, so you add it as a custom repository, and adding one needs a GitHub connection. The Marketplace asks you to connect GitHub when you add the repository, and you confirm the connection with a code on GitHub, so your GitHub password never goes into Home Assistant.
 
 [![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=pszypowicz&repository=ampio-homeassistant&category=integration)
@@ -138,6 +140,8 @@ Manual steps:
 1. Open Settings, then Marketplace. The first time, read the warning and select "I understand the risks and agree".
 2. Select "Add from link", enter `https://github.com/pszypowicz/ampio-homeassistant` as the GitHub link, and pick Integration as the type if the Marketplace asks for one.
 3. Open Ampio, select Install, and restart Home Assistant when the Marketplace asks.
+
+<!-- ha-marketplace:exclude-end -->
 
 Requires Home Assistant 2026.12.0 or newer. `ampio-mqtt` is installed automatically.
 
