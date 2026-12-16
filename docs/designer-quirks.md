@@ -6,10 +6,10 @@ The device-type tag on an output ("Description in device" -> for example "Lighti
 
 Tags saved with older Ampio tooling exist only in the CAN record, and the catalogue column stayed empty. A relay in that state shows its Lighting tag in Designer, yet Home Assistant surfaces it as a switch. To check what the integration sees for an output, request the object catalogue from the M-SERV as [debugging.md](debugging.md#reading-the-raw-catalogue) describes, and read the `type` field in the object's row.
 
-The fix, in the current web Designer: touch every affected output individually - select a different device type and switch it back to Lighting, so Designer registers an edit - then save once. One save covers all the outputs you touched. Verified behavior on a real install, and confirmed in the Designer web bundle:
+The fix, in the current web Designer: touch every affected output individually. Select a different device type for it and switch it back to Lighting, so Designer registers an edit. Then save once. One save covers all the outputs you touched. Verified behavior on a real install, and confirmed in the Designer web bundle:
 
 - Designer tracks changes per module and per category (a `descriptions` dirty flag on the device), and the save re-sends a dirty module's whole description table over the CAN bus.
-- The catalogue column, however, updates only for the outputs you actually edited in the UI. An untouched neighbor keeps its stale column even though its record just went over the wire again - which is why every output needs its own flip, however correct it looks in Designer.
+- The catalogue column, however, updates only for the outputs you actually edited in the UI. An untouched neighbor keeps its stale column even though its record just went over the wire again. That is why every output needs its own flip, however correct it looks in Designer.
 - Designer registers an edit only on a real change, so flip the value away and back. A Lokalizacja change counts too, and the tag rides along with it.
 
 ## Unchecking an object's Matter box removes its entity

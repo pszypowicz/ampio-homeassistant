@@ -23,8 +23,8 @@ def is_switch(obj: AmpioObject) -> bool:
     """Whether the object belongs to the switch platform.
 
     Two populations land here. A relay whose catalogue-column Matter tag
-    is not in ``LIGHT_MATTER_TYPES`` - the complement of the light
-    platform's relay rule, on the same tier-independent source. And any
+    is not in ``LIGHT_MATTER_TYPES``, the complement of the light
+    platform's relay rule on the same tier-independent source. And any
     input kind that declares itself switchable: the writable flags, a
     promised target of the client's switch verbs. Bell-marked objects
     belong to the button platform in both populations.

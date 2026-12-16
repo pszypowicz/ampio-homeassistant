@@ -93,8 +93,8 @@ async def _async_lock_touch(entity: ButtonEntity, call: ServiceCall) -> None:
     """Lock a panel's touch fields, or say why this entity cannot.
 
     A callable handler, not the entity's own method name, because it must
-    answer for every button entity the platform has - a bell button and an
-    identify button included - and name the surface ``ampio.lock_touch``
+    answer for every button entity the platform has (a bell button and an
+    identify button included) and name the surface ``ampio.lock_touch``
     drives when the target is neither. Every Ampio button is offered in the
     service picker, because the target selector filters by integration and
     domain alone.

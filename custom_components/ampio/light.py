@@ -132,7 +132,7 @@ SET_STATUS_FIELDS_SCHEMA: VolDictType = {
 def is_light(obj: AmpioObject) -> bool:
     """Whether the object belongs to the light platform.
 
-    ``matter_device_type`` is the catalogue-column tag - the
+    ``matter_device_type``, the catalogue-column tag, is the
     tier-independent classification source. The admin-only record tag
     (``record.matter_device_type``) never feeds the partition. A
     bell-marked relay belongs to the button platform whatever its tag.
@@ -173,8 +173,8 @@ async def _async_set_backlight_fields(entity: LightEntity, call: ServiceCall) ->
     """Color named touch fields on the backlight, or say why this entity cannot.
 
     A callable handler, not the entity's own method name, because it must
-    answer for every light entity the platform has - an object-backed
-    ``AmpioLight`` and the status light included - and name the surface
+    answer for every light entity the platform has (an object-backed
+    ``AmpioLight`` and the status light included) and name the surface
     ``ampio.set_backlight_fields`` drives when the target is neither.
     """
     if not isinstance(entity, AmpioPanelBacklight):
@@ -393,8 +393,8 @@ class AmpioLight(AmpioEntity, LightEntity, RestoreEntity):
         leaves the temperature where it stands. One that names no
         brightness writes the temperature axis alone, on top of whatever
         power the light already stands at, and never reads that power
-        back first - unless the light is off, in which case a bare
-        temperature must still turn it on, so the write carries the
+        back first, unless the light is off. A bare temperature must
+        still turn an off light on, so that write carries the
         remembered power into the same setWW frame.
 
         A Designer read-only object raises instead of sending a write the

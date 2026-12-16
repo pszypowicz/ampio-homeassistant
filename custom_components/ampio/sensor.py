@@ -148,7 +148,7 @@ VALUE_KEY_PREFIX = "value_"
 
 # Designer's per-object time, shown where the integration honors it. The
 # M-SERV never applies the time server-side, so this is the time Designer
-# stores and what a turn-on write would carry - the one behavior a user
+# stores and what a turn-on write would carry, which is the one behavior a user
 # cannot otherwise see from Home Assistant.
 PULSE_TIME_DESCRIPTION = SensorEntityDescription(
     key="pulse_time",

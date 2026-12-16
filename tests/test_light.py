@@ -263,7 +263,7 @@ async def test_timed_lights_pulse_on_turn_on(
     """A configured Designer time turns the on writes into timed pulses.
 
     The M-SERV never applies the time server-side, so the integration
-    sends it, as the Ampio app does - the staircase-timer case.
+    sends it, as the Ampio app does. This is the staircase-timer case.
     """
     for oid, pulse in ((73, 120000), (71, 30000)):
         mock_client.objects[oid] = replace(mock_client.objects[oid], czas=pulse // 10)
