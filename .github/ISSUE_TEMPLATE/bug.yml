@@ -29,6 +29,14 @@ body:
       label: M-SERV version
       description: Shown on the M-SERV device page in Home Assistant. Leave it empty if you cannot find it.
       placeholder: "1865"
+  - type: input
+    id: designer
+    attributes:
+      label: Ampio Designer version
+      description: The browser tab shows it when you open Designer. If you cannot open Designer, write `unknown`.
+      placeholder: "2.0.4"
+    validations:
+      required: true
   - type: dropdown
     id: account
     attributes:
