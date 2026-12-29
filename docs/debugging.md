@@ -4,9 +4,9 @@ Two tools answer most questions: the diagnostics download shows what the integra
 
 ## When setup does not finish
 
-There is no diagnostics download while setup is unfinished, so the log is what a report needs. Open Settings, then System, then Logs, and search for `ampio`. A line that starts with `Refused an Ampio reply on` names the reply the integration could not read and what was wrong with it. Replace your account name in that line with `<user>` before you post it.
+There is no diagnostics download while setup is unfinished, so the log is what a report needs. Open Settings, then System, then Logs, and search for `ampio`. A line that starts with `Refused an Ampio reply on` names the reply the integration could not read and what was wrong with it. In that line, `<account>` stands for your account name. If a line you post shows the account name itself, replace it with `<user>`.
 
-The row behind that line is the fastest way to a fix, so add it if you can. [Reading the raw catalogue](#reading-the-raw-catalogue) shows how to request the `data/devices` and `data/params_devices` replies. For `data/states`, publish an empty message to `ampio/control/<user>/states` and read the reply on `ampio/fromDB/<user>/data/states`.
+If one row is the cause, the line names the first such row by its `id`. A row without a readable `id` is named by its index in the list, and the first row has index 0. If you can, add that row to the report, because it is the fastest way to a fix. [Reading the raw catalogue](#reading-the-raw-catalogue) shows how to request the `data/devices` and `data/params_devices` replies. For `data/states`, publish an empty message to `ampio/control/<user>/states` and read the reply on `ampio/fromDB/<user>/data/states`.
 
 Post one or two rows and never a whole reply, because replies carry device names, room names, and your street address. Replace each name in those rows with `x` and leave the rest as it is, because `null`, an empty string, and a missing field mean different things.
 
