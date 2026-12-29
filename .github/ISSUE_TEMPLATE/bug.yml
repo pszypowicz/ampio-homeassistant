@@ -1,0 +1,85 @@
+name: Bug report
+description: Report a problem with the Ampio integration for Home Assistant.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [FAQ](https://github.com/pszypowicz/ampio-homeassistant/blob/main/docs/faq.md) covers the common problems, and the [debugging guide](https://github.com/pszypowicz/ampio-homeassistant/blob/main/docs/debugging.md) shows how to get the log and the diagnostics.
+
+        Replace your Ampio account name with `<user>` in everything you paste here.
+  - type: input
+    id: integration
+    attributes:
+      label: Integration version
+      description: Shown on the Ampio page under Settings, then Devices and services.
+      placeholder: "0.0.63"
+    validations:
+      required: true
+  - type: input
+    id: core
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.1"
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: M-SERV version
+      description: Shown on the M-SERV device page in Home Assistant. Leave it empty if you cannot find it.
+      placeholder: "1865"
+  - type: dropdown
+    id: account
+    attributes:
+      label: Ampio account type
+      options:
+        - Administrator (the `admin` login)
+        - Standard (an account from the Ampio app)
+        - I do not know
+    validations:
+      required: true
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: What is wrong?
+      options:
+        - Setup does not finish
+        - An entity is missing or has the wrong type
+        - An entity shows a wrong state or does not respond
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a problem with one entity, include its Ampio Designer object number.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: Open Settings, then System, then Logs, and copy each line that mentions `ampio`. If there is none, write `none`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Attach the diagnostics download here. If setup did not finish, there is no download, so leave this empty.
+  - type: textarea
+    id: row
+    attributes:
+      label: The Ampio row that causes the problem
+      description: Optional. If the log says `Refused an Ampio reply on`, the row it could not read is the fastest way to a fix. The [debugging guide](https://github.com/pszypowicz/ampio-homeassistant/blob/main/docs/debugging.md#when-setup-does-not-finish) shows how to get it.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Private data
+      options:
+        - label: I removed my account name, the device and room names, and my address from the text above.
+          required: true

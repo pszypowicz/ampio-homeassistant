@@ -119,6 +119,16 @@ A release that leaves an install unable to recover on its own carries manual ste
 - Bugs in the protocol layer or the models: file against `ampio-mqtt` and fix there. Working around a library bug in this repo does not count as fixing it.
 - Marketplace packaging (`hacs.json`, manifest, CI, README, install): here. The Marketplace reads `hacs.json`, and the `hacs` CI check validates it.
 
+## Evidence for issues and pull requests
+
+The bug form asks for this evidence. `gh issue create --body` does not load the form, so put the same evidence in the body yourself.
+
+- Every bug report gives the integration version, the Home Assistant version, the account type (administrator or standard), and the log lines that mention `ampio`.
+- Attach the diagnostics download when setup has finished. While setup is failing there is no download, so the `Refused an Ampio reply on` log line is the evidence, and it is enough for an issue.
+- A fix that depends on what the M-SERV sends needs one real row from that reply, and it usually belongs in `ampio-mqtt`. If a row does not come from a real M-SERV, say that it is synthetic.
+- A pull request that fixes a bug includes a test that fails without the fix.
+- Never post a whole reply. Replies carry device names, room names, and the street address. Replace the account name with `<user>` and each name with `x`, and keep every other value as served, because `null`, an empty string, and a missing field mean different things.
+
 ## Tools and commands
 
 - Gate venv: `./.venv` (uv-managed, gitignored). The mypy, pyright and pytest hooks start through `uv run --no-project`, which finds `.venv` in the checkout or in a parent directory, so a worktree inside the checkout needs nothing; a worktree elsewhere sets `VIRTUAL_ENV`. Install the hook with `pre-commit install` (a pre-commit from outside the venv); ruff and betterleaks come from their own pre-commit hooks, not the venv.
