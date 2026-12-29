@@ -10,6 +10,10 @@
 # The test package cannot be left unpinned, because the resolver would pick a
 # release of its own, which can pin a different core release or none at all.
 #
+# The bluetooth extra carries core's own habluetooth pin. A fixture in the test
+# package patches habluetooth, and without the extra the resolver picks the
+# newest release, which can lack what the fixture patches.
+#
 # ampio-mqtt is deliberately absent. It is pinned in
 # custom_components/ampio/manifest.json, which is what the Marketplace and
 # Home Assistant core install, and the gates read it from there so the tested
@@ -20,6 +24,6 @@
 # Node.js runtime with it and the gate never downloads one on its first run.
 # ruff is not pinned here, because its pre-commit hook pins the version itself.
 homeassistant==2026.12.1
-pytest-homeassistant==2026.12.1
+pytest-homeassistant[bluetooth]==2026.12.1
 mypy==2.3.1
 pyright[nodejs]==1.1.414
