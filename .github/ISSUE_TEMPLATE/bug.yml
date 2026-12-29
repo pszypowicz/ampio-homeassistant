@@ -82,7 +82,7 @@ body:
     id: row
     attributes:
       label: The Ampio row that causes the problem
-      description: Optional. If the log says `Refused an Ampio reply on`, the row it could not read is the fastest way to a fix. The [debugging guide](https://github.com/pszypowicz/ampio-homeassistant/blob/main/docs/debugging.md#when-setup-does-not-finish) shows how to get it.
+      description: Optional. If the log line that starts with `Refused an Ampio reply on` names a row, post that row, because it is the fastest way to a fix. The [debugging guide](https://github.com/pszypowicz/ampio-homeassistant/blob/main/docs/debugging.md#when-setup-does-not-finish) shows how to get it.
       render: text
   - type: checkboxes
     id: privacy
