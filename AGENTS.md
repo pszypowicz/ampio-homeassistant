@@ -123,7 +123,7 @@ A release that leaves an install unable to recover on its own carries manual ste
 
 The bug form asks for this evidence. `gh issue create --body` does not load the form, so put the same evidence in the body yourself.
 
-- Every bug report gives the integration version, the Home Assistant version, the account type (administrator or standard), and the log lines that mention `ampio`.
+- Every bug report gives the integration version, the Home Assistant version, the Ampio Designer version, the account type (administrator or standard), and the log lines that mention `ampio`. The browser tab shows the Designer version. If you cannot open Designer, write `unknown`.
 - Attach the diagnostics download when setup has finished. While setup is failing there is no download, so the `Refused an Ampio reply on` log line is the evidence, and it is enough for an issue.
 - A fix that depends on what the M-SERV sends needs one real row from that reply, and it usually belongs in `ampio-mqtt`. If a row does not come from a real M-SERV, say that it is synthetic.
 - A pull request that fixes a bug includes a test that fails without the fix.
