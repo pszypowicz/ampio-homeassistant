@@ -500,6 +500,14 @@ def _report_designer_faults(
     Either fault can stand without the other, so the text follows which of
     the two the door reports. An account that is not the administrator is
     served no module list and therefore meets the object fault alone.
+
+    The repair offers no fix flow, because the fix is made in Ampio Designer
+    and a submit here could only close the notice until the next setup. Home
+    Assistant offers Ignore on such a repair instead, and that choice should
+    last for as long as the project reads the same way. So the issue is
+    persistent, which keeps the rows it named across a restart, and it is
+    raised anew when those rows change, so an ignored repair never hides a
+    new fault. It may be persistent because it carries ids and macs alone.
     """
     if not (refused.leafless or refused.collisions):
         ir.async_delete_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE)
@@ -519,13 +527,15 @@ def _report_designer_faults(
             sorted(ids),
             format_mac(mac),
         )
-    objects = [str(oid) for oid in refused.leafless]
+    # Sorted, because a change of these lines raises the repair anew and the
+    # order the server lists its rows in is no change.
+    objects = [str(oid) for oid in sorted(refused.leafless)]
     # One line per shared mac: the address, then the Designer device ids
     # that carry it. The mac is written the way the config flow writes the
     # server's, so one install reads one way.
     collisions = [
-        f"{format_mac(mac)}: {', '.join(str(row) for row in ids)}"
-        for mac, ids in refused.collisions
+        f"{format_mac(mac)}: {', '.join(str(row) for row in sorted(ids))}"
+        for mac, ids in sorted(refused.collisions)
     ]
     if objects and collisions:
         translation_key = "not_configured_both"
@@ -533,20 +543,26 @@ def _report_designer_faults(
         translation_key = "not_configured_modules"
     else:
         translation_key = "not_configured_objects"
+    placeholders = {
+        "object_count": str(len(objects)),
+        "objects": "\n".join(f"- {oid}" for oid in objects),
+        "module_count": str(len(collisions)),
+        "modules": "\n".join(f"- {line}" for line in collisions),
+    }
+    standing = ir.async_get(hass).async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    if standing is not None and standing.translation_placeholders != placeholders:
+        # An update in place would keep the issue ignored.
+        ir.async_delete_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE)
     ir.async_create_issue(
         hass,
         DOMAIN,
         NOT_CONFIGURED_ISSUE,
         config_entry_id=entry.entry_id,
-        is_fixable=True,
+        is_fixable=False,
+        is_persistent=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=translation_key,
-        translation_placeholders={
-            "object_count": str(len(objects)),
-            "objects": "\n".join(f"- {oid}" for oid in objects),
-            "module_count": str(len(collisions)),
-            "modules": "\n".join(f"- {line}" for line in collisions),
-        },
+        translation_placeholders=placeholders,
     )
 
 

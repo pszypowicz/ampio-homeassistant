@@ -24,6 +24,8 @@ The object itself survives the uncheck, keeping its type, its rooms, and its sta
 
 So leave the Matter box alone on every object that has an entity here. To stop the M-SERV's Matter bridge, use "Clear configuration" in Designer's Matter panel. That wipes the bridge's pairing and restarts it unpaired, and it touches no object.
 
+If you want to leave the object without its pointer, select Ignore on the repair. The repair stays hidden after a restart, and it shows again when the set of rows it names changes.
+
 If you meant the object to be gone, delete it in Designer instead. The repair drops it on the next catalogue push or the next Home Assistant start, and the repair titled "Ampio records to clean up", or "Ampio records to check" on a standard account, then offers the records it left behind.
 
 ## Two modules on one MAC address drop both
