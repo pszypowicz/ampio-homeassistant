@@ -422,7 +422,7 @@ def async_remove_stale_records(
     must be asked for by the id it was raised under, not by falling through
     to whichever branch happens to be last. The installer repair is the id
     that must stay inert: nothing it covers is the integration's to delete,
-    and its flow asks for no deletion in the first place.
+    and it offers no flow in the first place.
     """
     stale = find_stale_records(hass, entry)
     entity_registry = er.async_get(hass)
