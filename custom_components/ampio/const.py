@@ -1,5 +1,6 @@
 """Constants for the Ampio integration."""
 
+from datetime import timedelta
 from typing import Final
 
 from homeassistant.const import Platform
@@ -54,6 +55,12 @@ UNRECOGNIZED_OBJECTS_ISSUE: Final = "unrecognized_objects"
 # Where that bug report goes. It equals the manifest's ``issue_tracker``,
 # which the repair cannot read from a callback without awaiting.
 ISSUE_TRACKER_URL: Final = "https://github.com/pszypowicz/ampio-homeassistant/issues"
+
+# One repair per module that stays offline, ``module_offline_<mac>``, so
+# that each one is ignored on its own.
+MODULE_OFFLINE_ISSUE_PREFIX: Final = "module_offline_"
+# How long the M-SERV must report a module as offline before its repair.
+NOTICE_DELAY: Final = timedelta(minutes=15)
 
 # The stem every module-keyed string is built from: the device identifier
 # ``module_mac:<mac>`` and the entity unique id ``module_mac_<mac>_<suffix>``.

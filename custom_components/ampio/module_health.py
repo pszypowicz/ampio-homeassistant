@@ -1,17 +1,34 @@
 """What the M-SERV reports about each CAN module."""
 
 from collections.abc import Callable
+from datetime import datetime
+from functools import partial
 import logging
 from typing import TYPE_CHECKING
 
-from ampio_mqtt import AmpioAdminClient, ModuleRemoved, ModuleUpdated, format_mac
+from ampio_mqtt import (
+    AmpioAdminClient,
+    AvailabilityChanged,
+    ModuleRemoved,
+    ModuleUpdated,
+    format_mac,
+)
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_call_later
+
+from .const import DOMAIN, MODULE_OFFLINE_ISSUE_PREFIX, NOTICE_DELAY
 
 if TYPE_CHECKING:
     from .data import AmpioConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _issue_id(mac: int) -> str:
+    """The id of the offline repair of the module on ``mac``."""
+    return f"{MODULE_OFFLINE_ISSUE_PREFIX}{format_mac(mac)}"
 
 
 class ModuleHealth:
@@ -44,17 +61,39 @@ class ModuleHealth:
         # neither ends an outage nor starts another.
         self._warned: set[int] = set()
         self._listeners: list[Callable[[int], None]] = []
+        # The cancel of each running notice time, by override mac.
+        self._timers: dict[int, CALLBACK_TYPE] = {}
 
     @callback
     def async_start(self) -> CALLBACK_TYPE:
-        """Read the rows, follow their changes, and return the stop."""
+        """Read the rows, follow their changes, and return the stop.
+
+        An offline notice of an earlier run stays only while a row carries
+        its mac and that row is not running. The stop leaves the notices.
+        """
         if (admin := self._admin) is None:
+            # No module state is served, so no notice could end itself.
+            self._async_clear_notices(keep=set())
             return lambda: None
-        unsubscribe = admin.subscribe(
+        # The read below clears the notice of a row that is running.
+        self._async_clear_notices(
+            keep={_issue_id(module.mac) for module in admin.modules.values()}
+        )
+        unsubscribe_modules = admin.subscribe(
             self._module_event, of=(ModuleUpdated, ModuleRemoved)
         )
+        unsubscribe_availability = admin.subscribe(
+            self._availability_changed, of=AvailabilityChanged
+        )
         self._async_read(admin)
-        return unsubscribe
+
+        @callback
+        def _stop() -> None:
+            unsubscribe_modules()
+            unsubscribe_availability()
+            self._async_cancel_timers()
+
+        return _stop
 
     @callback
     def async_listen(self, listener: Callable[[int], None]) -> CALLBACK_TYPE:
@@ -81,6 +120,16 @@ class ModuleHealth:
             self._async_read(admin)
 
     @callback
+    def _availability_changed(self, event: AvailabilityChanged) -> None:
+        """Count the notice time only while the connection stands."""
+        if not event.available:
+            self._async_cancel_timers()
+            return
+        for mac, online in self._online.items():
+            if online is False:
+                self._async_start_timer(mac)
+
+    @callback
     def _async_read(self, admin: AmpioAdminClient) -> None:
         """Compare every row's ``online`` with what the last read held.
 
@@ -91,6 +140,10 @@ class ModuleHealth:
         self._online = {module.mac: module.online for module in admin.modules.values()}
         # A mac that no row carries is forgotten, whatever its last verdict.
         self._warned &= self._online.keys()
+        # A row with no verdict that leaves the catalogue changes no
+        # ``online``, so its notice is cleared here.
+        for mac in previous.keys() - self._online.keys():
+            ir.async_delete_issue(self._hass, DOMAIN, _issue_id(mac))
         moved: list[int] = []
         for mac in previous.keys() | self._online.keys():
             old, new = previous.get(mac), self._online.get(mac)
@@ -108,7 +161,13 @@ class ModuleHealth:
     def _async_changed(
         self, admin: AmpioAdminClient, mac: int, new: bool | None
     ) -> None:
-        """Log an outage or its end, and report a module that needs a sweep."""
+        """Log an outage or its end, time its notice, and report a needed sweep."""
+        if new is False:
+            self._async_start_timer(mac)
+        else:
+            self._async_cancel_timer(mac)
+        if new is True:
+            ir.async_delete_issue(self._hass, DOMAIN, _issue_id(mac))
         if new is False and mac not in self._warned:
             self._warned.add(mac)
             self._log(logging.WARNING, mac, "offline")
@@ -129,4 +188,70 @@ class ModuleHealth:
             name or "without a name",
             format_mac(mac),
             change,
+        )
+
+    @callback
+    def _async_start_timer(self, mac: int) -> None:
+        """Time the notice of the module on ``mac``, unless its time runs."""
+        if mac not in self._timers:
+            self._timers[mac] = async_call_later(
+                self._hass, NOTICE_DELAY, partial(self._async_raise_notice, mac)
+            )
+
+    @callback
+    def _async_cancel_timer(self, mac: int) -> None:
+        """Stop the notice time of the module on ``mac``."""
+        if cancel := self._timers.pop(mac, None):
+            cancel()
+
+    @callback
+    def _async_cancel_timers(self) -> None:
+        """Stop every notice time."""
+        for mac in list(self._timers):
+            self._async_cancel_timer(mac)
+
+    @callback
+    def _async_clear_notices(self, keep: set[str]) -> None:
+        """Delete the offline notices whose ids are not in ``keep``."""
+        for domain, issue_id in list(ir.async_get(self._hass).issues):
+            if (
+                domain == DOMAIN
+                and issue_id.startswith(MODULE_OFFLINE_ISSUE_PREFIX)
+                and issue_id not in keep
+            ):
+                ir.async_delete_issue(self._hass, DOMAIN, issue_id)
+
+    @callback
+    def _async_raise_notice(self, mac: int, now: datetime) -> None:
+        """Name the module on ``mac`` and its objects in a repair."""
+        del self._timers[mac]
+        data = self._entry.runtime_data
+        module = data.module_row_for(mac)
+        address = format_mac(mac)
+        placeholders = {
+            "name": (module and (module.nazwa_urzadzenia or module.model)) or address,
+            "mac": address,
+        }
+        lines: list[str] = []
+        for obj in data.client.objects.values():
+            if obj.address.mac == mac:
+                line = f"- {obj.name or f'#{obj.id}'}"
+                room = data.rooms.get(obj.id)
+                lines.append(f"{line}, {room}" if room else line)
+        translation_key = "module_offline_no_objects"
+        if lines:
+            translation_key = "module_offline"
+            placeholders["objects"] = "\n".join(sorted(lines, key=str.casefold))
+        # This issue must stay non-persistent. Home Assistant writes the
+        # placeholders of a persistent issue to the diagnostics download,
+        # and these carry module, object, and room names.
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            _issue_id(mac),
+            config_entry_id=self._entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=translation_key,
+            translation_placeholders=placeholders,
         )
