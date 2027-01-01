@@ -500,73 +500,161 @@ async def test_the_door_event_raises_the_repair_for_a_module_fault_alone(
     }
 
 
-async def test_an_ignored_designer_repair_survives_a_restart_and_a_reload(
+@pytest.mark.parametrize(
+    ("issue_id", "refused", "after_restart", "stays_ignored"),
+    [
+        (
+            NOT_CONFIGURED_ISSUE,
+            AmpioNotConfigured(leafless=((168, "Alarm strefa garaz"), (63, "Flaga"))),
+            AmpioNotConfigured(leafless=((63, "Flaga"), (168, "Alarm strefa garaz"))),
+            True,
+        ),
+        (
+            NOT_CONFIGURED_ISSUE,
+            AmpioNotConfigured(leafless=((63, "Flaga"),)),
+            AmpioNotConfigured(leafless=((63, "Flaga"), (168, "Alarm strefa garaz"))),
+            False,
+        ),
+        (
+            UNRECOGNIZED_OBJECTS_ISSUE,
+            AmpioNotConfigured(unrecognized=((170, "Przekaznik"), (63, "Flaga"))),
+            AmpioNotConfigured(unrecognized=((63, "Flaga"), (170, "Przekaznik"))),
+            True,
+        ),
+        (
+            UNRECOGNIZED_OBJECTS_ISSUE,
+            AmpioNotConfigured(unrecognized=((63, "Flaga"),)),
+            AmpioNotConfigured(unrecognized=((63, "Flaga"), (170, "Przekaznik"))),
+            False,
+        ),
+    ],
+    ids=[
+        "designer_reordered",
+        "designer_row_added",
+        "unrecognized_reordered",
+        "unrecognized_row_added",
+    ],
+)
+async def test_an_ignored_refusal_repair_across_a_restart(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     mock_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
+    issue_id: str,
+    refused: AmpioNotConfigured,
+    after_restart: AmpioNotConfigured,
+    stays_ignored: bool,
 ) -> None:
-    """Ignoring the repair holds for as long as the refused rows stay the same.
+    """A restart keeps a repair ignored only while the refused rows stay the same.
 
     The server may list the same rows in another order after a restart,
     and that is no change.
     """
-    mock_client.connect.side_effect = AmpioNotConfigured(
-        leafless=((168, "Alarm strefa garaz"), (63, "Flaga"))
-    )
+    mock_client.connect.side_effect = refused
     await setup_integration(hass, mock_config_entry)
-    issue = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.is_fixable is False
-    ir.async_ignore_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE, True)
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
 
     # Home Assistant restarts: nothing is left but what the store holds.
     await flush_store(issue_registry._store)
     issue_registry.issues.clear()
     await ir.async_load(hass)
-    mock_client.connect.side_effect = AmpioNotConfigured(
-        leafless=((63, "Flaga"), (168, "Alarm strefa garaz"))
-    )
+    mock_client.connect.side_effect = after_restart
     await _reload(hass, mock_config_entry)
 
-    issue = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.active is True
-    assert issue.dismissed_version is not None
+    assert (issue.dismissed_version is not None) is stays_ignored
 
 
 @pytest.mark.parametrize(
-    "changed",
+    ("issue_id", "changed"),
     [
-        NotConfigured(leafless=((168, "Alarm strefa garaz"), (169, "Flaga"))),
-        NotConfigured(leafless=((169, "Flaga"),)),
-        NotConfigured(
-            leafless=((168, "Alarm strefa garaz"),), collisions=((52111, (17, 18)),)
+        (
+            NOT_CONFIGURED_ISSUE,
+            NotConfigured(leafless=((168, "Alarm strefa garaz"), (169, "Flaga"))),
+        ),
+        (NOT_CONFIGURED_ISSUE, NotConfigured(leafless=((169, "Flaga"),))),
+        (
+            NOT_CONFIGURED_ISSUE,
+            NotConfigured(
+                leafless=((168, "Alarm strefa garaz"),),
+                collisions=((52111, (17, 18)),),
+            ),
+        ),
+        (
+            UNRECOGNIZED_OBJECTS_ISSUE,
+            NotConfigured(unrecognized=((170, "Przekaznik"), (171, "Roleta"))),
+        ),
+        (
+            UNRECOGNIZED_OBJECTS_ISSUE,
+            NotConfigured(unrecognized=((171, "Roleta"),)),
         ),
     ],
-    ids=["row_added", "row_swapped", "module_fault_added"],
+    ids=[
+        "row_added",
+        "row_swapped",
+        "module_fault_added",
+        "unrecognized_row_added",
+        "unrecognized_row_swapped",
+    ],
 )
-async def test_a_changed_refused_set_shows_an_ignored_designer_repair_again(
+async def test_a_changed_refused_set_shows_an_ignored_refusal_repair_again(
     hass: HomeAssistant,
     mock_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
+    issue_id: str,
     changed: NotConfigured,
 ) -> None:
     """An ignored repair does not hide a fault that was not there when it was ignored."""
     mock_client.connect.side_effect = AmpioNotConfigured(
-        leafless=((168, "Alarm strefa garaz"),)
+        leafless=((168, "Alarm strefa garaz"),), unrecognized=((170, "Przekaznik"),)
     )
     await setup_integration(hass, mock_config_entry)
-    ir.async_ignore_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE, True)
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
 
     emit(mock_client, changed)
     await hass.async_block_till_done()
 
-    issue = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.dismissed_version is None
+
+
+async def test_a_change_on_one_side_leaves_the_other_repair_ignored(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Each event carries both sides, and an unchanged side stays ignored."""
+    mock_client.connect.side_effect = AmpioNotConfigured(
+        leafless=((168, "Alarm strefa garaz"),), unrecognized=((170, "Przekaznik"),)
+    )
+    await setup_integration(hass, mock_config_entry)
+    for issue_id in (NOT_CONFIGURED_ISSUE, UNRECOGNIZED_OBJECTS_ISSUE):
+        ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+
+    emit(
+        mock_client,
+        NotConfigured(
+            leafless=((168, "Alarm strefa garaz"),),
+            unrecognized=((170, "Przekaznik"), (171, "Roleta")),
+        ),
+    )
+    await hass.async_block_till_done()
+
+    designer = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    unrecognized = issue_registry.async_get_issue(DOMAIN, UNRECOGNIZED_OBJECTS_ISSUE)
+    assert designer is not None
+    assert unrecognized is not None
+    assert designer.dismissed_version is not None
+    assert unrecognized.dismissed_version is None
 
 
 async def test_module_device_survives_while_it_parents_a_refused_child(

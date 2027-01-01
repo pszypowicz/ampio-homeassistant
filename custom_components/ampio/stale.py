@@ -492,6 +492,45 @@ def async_report_not_configured(
 
 
 @callback
+def _raise_refusal_repair(
+    hass: HomeAssistant,
+    entry: AmpioConfigEntry,
+    issue_id: str,
+    translation_key: str,
+    placeholders: dict[str, str],
+    learn_more_url: str | None = None,
+) -> None:
+    """Raise a repair that Home Assistant lets a person ignore.
+
+    A refusal is not fixed in Home Assistant, so the repair offers no fix
+    flow and Home Assistant offers Ignore on it instead. That choice should
+    last for as long as the refused rows stay the same. So the issue is
+    persistent, which keeps the rows it named across a restart, and it is
+    raised anew when the placeholders change. A caller sorts its rows,
+    because the order the server lists them in is no change.
+
+    Home Assistant writes the placeholders of a persistent issue to the
+    diagnostics download, so they carry ids and macs alone.
+    """
+    standing = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    if standing is not None and standing.translation_placeholders != placeholders:
+        # An update in place would keep the issue ignored.
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        is_persistent=True,
+        learn_more_url=learn_more_url,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=translation_key,
+        translation_placeholders=placeholders,
+    )
+
+
+@callback
 def _report_designer_faults(
     hass: HomeAssistant, entry: AmpioConfigEntry, refused: RefusedRows
 ) -> None:
@@ -500,14 +539,6 @@ def _report_designer_faults(
     Either fault can stand without the other, so the text follows which of
     the two the door reports. An account that is not the administrator is
     served no module list and therefore meets the object fault alone.
-
-    The repair offers no fix flow, because the fix is made in Ampio Designer
-    and a submit here could only close the notice until the next setup. Home
-    Assistant offers Ignore on such a repair instead, and that choice should
-    last for as long as the project reads the same way. So the issue is
-    persistent, which keeps the rows it named across a restart, and it is
-    raised anew when those rows change, so an ignored repair never hides a
-    new fault. It may be persistent because it carries ids and macs alone.
     """
     if not (refused.leafless or refused.collisions):
         ir.async_delete_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE)
@@ -527,8 +558,6 @@ def _report_designer_faults(
             sorted(ids),
             format_mac(mac),
         )
-    # Sorted, because a change of these lines raises the repair anew and the
-    # order the server lists its rows in is no change.
     objects = [str(oid) for oid in sorted(refused.leafless)]
     # One line per shared mac: the address, then the Designer device ids
     # that carry it. The mac is written the way the config flow writes the
@@ -549,20 +578,8 @@ def _report_designer_faults(
         "module_count": str(len(collisions)),
         "modules": "\n".join(f"- {line}" for line in collisions),
     }
-    standing = ir.async_get(hass).async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
-    if standing is not None and standing.translation_placeholders != placeholders:
-        # An update in place would keep the issue ignored.
-        ir.async_delete_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE)
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        NOT_CONFIGURED_ISSUE,
-        config_entry_id=entry.entry_id,
-        is_fixable=False,
-        is_persistent=True,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=translation_key,
-        translation_placeholders=placeholders,
+    _raise_refusal_repair(
+        hass, entry, NOT_CONFIGURED_ISSUE, translation_key, placeholders
     )
 
 
@@ -572,9 +589,9 @@ def _report_unrecognized(
 ) -> None:
     """Raise or clear the repair for the object rows whose leaf the library cannot read.
 
-    No Designer edit or submit fixes such a row, so the repair offers no
-    flow and links the issue tracker, where a report with the diagnostics
-    download carries the leaves a fix needs.
+    No Designer edit fixes such a row, so the repair links the issue
+    tracker, where a report with the diagnostics download carries the
+    leaves a fix needs.
     """
     if not refused.unrecognized:
         ir.async_delete_issue(hass, DOMAIN, UNRECOGNIZED_OBJECTS_ISSUE)
@@ -586,18 +603,15 @@ def _report_unrecognized(
         sorted(refused.unrecognized),
         ISSUE_TRACKER_URL,
     )
-    objects = [str(oid) for oid in refused.unrecognized]
-    ir.async_create_issue(
+    objects = [str(oid) for oid in sorted(refused.unrecognized)]
+    _raise_refusal_repair(
         hass,
-        DOMAIN,
+        entry,
         UNRECOGNIZED_OBJECTS_ISSUE,
-        config_entry_id=entry.entry_id,
-        is_fixable=False,
-        learn_more_url=ISSUE_TRACKER_URL,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=UNRECOGNIZED_OBJECTS_ISSUE,
-        translation_placeholders={
+        UNRECOGNIZED_OBJECTS_ISSUE,
+        {
             "object_count": str(len(objects)),
             "objects": "\n".join(f"- {oid}" for oid in objects),
         },
+        ISSUE_TRACKER_URL,
     )
