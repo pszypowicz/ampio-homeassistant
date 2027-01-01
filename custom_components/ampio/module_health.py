@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ampio_mqtt import (
     AmpioAdminClient,
+    AmpioModule,
     AvailabilityChanged,
     ModuleRemoved,
     ModuleUpdated,
@@ -56,10 +57,9 @@ class ModuleHealth:
         self._on_return = on_return
         # ``online`` by override mac, as of the last module event.
         self._online: dict[int, bool | None] = {}
-        # The macs with a logged outage and no logged return. The library
-        # drops every verdict to None when the state messages stop, which
-        # neither ends an outage nor starts another.
-        self._warned: set[int] = set()
+        # Each module with a logged outage and no logged return, by override
+        # mac, with its ``last_seen`` from when ``online`` last became False.
+        self._outages: dict[int, float | None] = {}
         self._listeners: list[Callable[[int], None]] = []
         # The cancel of each running notice time, by override mac.
         self._timers: dict[int, CALLBACK_TYPE] = {}
@@ -137,9 +137,11 @@ class ModuleHealth:
         row arrives as a ``ModuleUpdated`` that carries the new mac alone.
         """
         previous = self._online
-        self._online = {module.mac: module.online for module in admin.modules.values()}
+        rows = {module.mac: module for module in admin.modules.values()}
+        self._online = {mac: module.online for mac, module in rows.items()}
         # A mac that no row carries is forgotten, whatever its last verdict.
-        self._warned &= self._online.keys()
+        for mac in self._outages.keys() - rows.keys():
+            del self._outages[mac]
         # A row with no verdict that leaves the catalogue changes no
         # ``online``, so its notice is cleared here.
         for mac in previous.keys() - self._online.keys():
@@ -148,9 +150,14 @@ class ModuleHealth:
         for mac in previous.keys() | self._online.keys():
             old, new = previous.get(mac), self._online.get(mac)
             if old != new:
-                self._async_changed(admin, mac, new)
+                self._async_changed(admin, mac, rows.get(mac))
                 if (old is False) != (new is False):
                     moved.append(mac)
+        # Every row is asked, because a message moves ``last_seen`` and leaves
+        # ``online`` as it is.
+        for mac, module in rows.items():
+            if self._has_answered(module):
+                self._async_end_outage(mac)
         # No later event repeats a listener call, so one that raises must not
         # cost the entities after it their state write.
         for mac in moved:
@@ -162,23 +169,37 @@ class ModuleHealth:
 
     @callback
     def _async_changed(
-        self, admin: AmpioAdminClient, mac: int, new: bool | None
+        self, admin: AmpioAdminClient, mac: int, module: AmpioModule | None
     ) -> None:
-        """Log an outage or its end, time its notice, and report a needed sweep."""
-        if new is False:
+        """Log an outage, time its notice, and report a needed sweep."""
+        if module is not None and module.online is False:
             self._async_start_timer(mac)
-        else:
-            self._async_cancel_timer(mac)
-        if new is True:
-            ir.async_delete_issue(self._hass, DOMAIN, _issue_id(mac))
-        if new is False and mac not in self._warned:
-            self._warned.add(mac)
-            self._log(logging.WARNING, mac, "offline")
-        elif new is True and mac in self._warned:
-            self._warned.remove(mac)
-            self._log(logging.INFO, mac, "online again")
-        if new is True and mac not in admin.capabilities:
+            if mac not in self._outages:
+                self._log(logging.WARNING, mac, "offline")
+            self._outages[mac] = module.last_seen
+            return
+        self._async_cancel_timer(mac)
+        if module is not None and module.online and mac not in admin.capabilities:
             self._on_return(mac)
+
+    def _has_answered(self, module: AmpioModule) -> bool:
+        """Whether the module runs, or sent a message after it went offline.
+
+        The library gives no verdict on a module that sends while the state
+        messages leave it out. It also drops every verdict when those messages
+        stop, which neither ends an outage nor starts another.
+        """
+        if module.online is None:
+            return module.last_seen not in (None, self._outages.get(module.mac))
+        return module.online
+
+    @callback
+    def _async_end_outage(self, mac: int) -> None:
+        """Delete the notice of the module on ``mac``, and log its return."""
+        ir.async_delete_issue(self._hass, DOMAIN, _issue_id(mac))
+        if mac in self._outages:
+            del self._outages[mac]
+            self._log(logging.INFO, mac, "online again")
 
     @callback
     def _log(self, level: int, mac: int, change: str) -> None:
