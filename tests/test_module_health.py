@@ -102,6 +102,11 @@ def _subscriptions(client: MagicMock) -> list[object]:
     ]
 
 
+def _hear(client: MagicMock, at: float) -> None:
+    """Move ``last_seen``, as a live object message does without a module event."""
+    client.modules[17] = replace(client.modules[17], last_seen=at)
+
+
 async def _settle(hass: HomeAssistant) -> None:
     """Let a queued batch run to its end."""
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
@@ -719,6 +724,70 @@ async def test_a_raised_notice_stays_while_the_state_is_unknown(
     set_online(mock_client, None)
 
     assert issue_registry.async_get_issue(DOMAIN, ISSUE) is not None
+
+
+async def test_a_message_from_a_left_out_module_ends_the_outage(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A module that sends and has no verdict has no notice."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    await setup_integration(hass, mock_config_entry)
+    set_online(mock_client, False)
+    await _pass(hass, freezer, 16)
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE) is not None
+
+    _hear(mock_client, 1.0)
+    set_online(mock_client, None)
+
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE) is None
+    assert _levels(caplog) == [logging.WARNING, logging.INFO]
+
+
+async def test_a_message_ends_the_notice_of_an_earlier_run(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A kept notice goes when its module sends, with no verdict in this run."""
+    _raise_issue(hass, ISSUE)
+    await setup_integration(hass, mock_config_entry)
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE) is not None
+
+    _hear(mock_client, 1.0)
+    set_online(mock_client, True, module_id=3)
+
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE) is None
+
+
+async def test_a_message_before_the_offline_report_ends_nothing(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A message counts as an answer only if it came after the module went offline."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    _hear(mock_client, 1.0)
+    await setup_integration(hass, mock_config_entry)
+    set_online(mock_client, False)
+    await _pass(hass, freezer, 16)
+    set_online(mock_client, None)
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE) is not None
+
+    _hear(mock_client, 2.0)
+    set_online(mock_client, False)
+    set_online(mock_client, None)
+
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE) is not None
+    assert _levels(caplog) == [logging.WARNING]
 
 
 @pytest.mark.parametrize("verdict", [False, None], ids=["offline", "silent"])
