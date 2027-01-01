@@ -3,6 +3,7 @@
 from datetime import timedelta
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 from ampio_mqtt import (
@@ -16,7 +17,11 @@ from ampio_mqtt import (
 )
 from ampio_mqtt.testing import AmpioStore, apply_reply, build_store
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    flush_store,
+)
 
 from custom_components.ampio.const import (
     DOMAIN,
@@ -493,6 +498,75 @@ async def test_the_door_event_raises_the_repair_for_a_module_fault_alone(
         "module_count": "1",
         "modules": "- 0xCB8F: 17, 18",
     }
+
+
+async def test_an_ignored_designer_repair_survives_a_restart_and_a_reload(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Ignoring the repair holds for as long as the refused rows stay the same.
+
+    The server may list the same rows in another order after a restart,
+    and that is no change.
+    """
+    mock_client.connect.side_effect = AmpioNotConfigured(
+        leafless=((168, "Alarm strefa garaz"), (63, "Flaga"))
+    )
+    await setup_integration(hass, mock_config_entry)
+    issue = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    assert issue is not None
+    assert issue.is_fixable is False
+    ir.async_ignore_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE, True)
+
+    # Home Assistant restarts: nothing is left but what the store holds.
+    await flush_store(issue_registry._store)
+    issue_registry.issues.clear()
+    await ir.async_load(hass)
+    mock_client.connect.side_effect = AmpioNotConfigured(
+        leafless=((63, "Flaga"), (168, "Alarm strefa garaz"))
+    )
+    await _reload(hass, mock_config_entry)
+
+    issue = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    assert issue is not None
+    assert issue.active is True
+    assert issue.dismissed_version is not None
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        NotConfigured(leafless=((168, "Alarm strefa garaz"), (169, "Flaga"))),
+        NotConfigured(leafless=((169, "Flaga"),)),
+        NotConfigured(
+            leafless=((168, "Alarm strefa garaz"),), collisions=((52111, (17, 18)),)
+        ),
+    ],
+    ids=["row_added", "row_swapped", "module_fault_added"],
+)
+async def test_a_changed_refused_set_shows_an_ignored_designer_repair_again(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    changed: NotConfigured,
+) -> None:
+    """An ignored repair does not hide a fault that was not there when it was ignored."""
+    mock_client.connect.side_effect = AmpioNotConfigured(
+        leafless=((168, "Alarm strefa garaz"),)
+    )
+    await setup_integration(hass, mock_config_entry)
+    ir.async_ignore_issue(hass, DOMAIN, NOT_CONFIGURED_ISSUE, True)
+
+    emit(mock_client, changed)
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, NOT_CONFIGURED_ISSUE)
+    assert issue is not None
+    assert issue.dismissed_version is None
 
 
 async def test_module_device_survives_while_it_parents_a_refused_child(
