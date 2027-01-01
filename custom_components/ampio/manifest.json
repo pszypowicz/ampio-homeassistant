@@ -20,8 +20,8 @@
   ],
   "quality_scale": "bronze",
   "requirements": [
-    "ampio-mqtt==0.83.2"
+    "ampio-mqtt==0.83.3"
   ],
   "single_config_entry": true,
-  "version": "0.0.65"
+  "version": "0.0.66"
 }
