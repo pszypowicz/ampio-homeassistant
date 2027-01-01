@@ -681,8 +681,8 @@ class AmpioData:
     def async_request_sweep(self, mac: int) -> None:
         """Queue a sweep for the module on ``mac``, which has no capability entry.
 
-        A module that did not answer the last sweep has none, so its gated
-        controls are not built. A request made during setup is kept until
+        A module that has answered no sweep has none, so its gated controls
+        are not built. A request made during setup is kept until
         ``async_mark_ready``.
         """
         self._sweep_requests.add(mac)
@@ -883,16 +883,16 @@ class AmpioData:
     async def _async_sweep_for(
         self, admin: AmpioAdminClient, sweep_macs: list[int]
     ) -> None:
-        """Run the description sweep again for modules with no capability entry.
+        """Run the description sweep again, and warn about the modules it misses.
 
-        A new module is one such, and so is a module that starts running
-        after it missed a sweep. One with no capability entry after this
-        sweep, failed or completed, goes without its capability-gated
-        controls and the roller lock action on its covers, and a warning
-        names it. A module that has an entry gets its controls from it and
-        no warning, even when this sweep left it out. The batch goes on
-        either way, so the Identify button and the object entities still
-        stand.
+        The batch asks for a module it added to the tree and for a module
+        that starts running with no capability entry. One with no capability
+        entry after this sweep, failed or completed, goes without its
+        capability-gated controls and the roller lock action on its covers,
+        and a warning names it. A module that has an entry gets its controls
+        from it and no warning, even when this sweep left it out. The batch
+        goes on either way, so the Identify button and the object entities
+        still stand.
         """
         with suppress(AmpioConnectionError, AmpioTimeoutError):
             await admin.resolve_records()
@@ -901,7 +901,8 @@ class AmpioData:
             _LOGGER.warning(
                 "No capability data for Ampio modules %s after the Designer "
                 "description sweep. Their buzzer, Unlock touch, and panel lights "
-                "are left out until a reload sweeps again",
+                "are left out until the module comes back online or a reload "
+                "sweeps again",
                 ", ".join(format_mac(mac) for mac in missing),
             )
 

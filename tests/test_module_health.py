@@ -382,15 +382,33 @@ async def test_a_module_still_without_controls_is_swept_once_per_return(
     mock_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A repeated report of a running module asks for no further sweep."""
+    """A repeated report asks for no sweep, and a new return asks for one."""
     await setup_integration(hass, mock_config_entry)
 
     set_online(mock_client, True)
     await _settle(hass)
     set_online(mock_client, True)
     await _settle(hass)
-
     assert mock_client.resolve_records.await_count == 2
+
+    set_online(mock_client, None)
+    set_online(mock_client, True)
+    await _settle(hass)
+    assert mock_client.resolve_records.await_count == 3
+
+
+async def test_a_module_without_a_device_sweeps_nothing(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A module no object names has no controls to build."""
+    await setup_integration(hass, mock_config_entry)
+
+    set_online(mock_client, True, module_id=3)
+    await _settle(hass)
+
+    assert mock_client.resolve_records.await_count == 1
 
 
 async def test_a_return_during_setup_waits_for_the_end_of_setup(
