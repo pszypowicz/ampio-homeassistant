@@ -634,6 +634,11 @@ async def test_a_gap_in_the_reports_starts_the_time_again(
     assert issue_registry.async_get_issue(DOMAIN, ISSUE) is None
     await _pass(hass, freezer, 6)
     assert issue_registry.async_get_issue(DOMAIN, ISSUE) is not None
+    assert [
+        issue_id
+        for domain, issue_id in issue_registry.issues
+        if domain == DOMAIN and issue_id.startswith("module_offline_")
+    ] == [ISSUE]
 
 
 async def test_a_raised_notice_stays_while_the_state_is_unknown(
