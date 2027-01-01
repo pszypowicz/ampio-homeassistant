@@ -13,6 +13,7 @@ from ampio_mqtt import (
     AvailabilityChanged,
     ModuleRemoved,
     ModuleUpdated,
+    ObjectRemoved,
     ObjectUpdated,
     RecordSweep,
     parse_module_address,
@@ -549,6 +550,38 @@ async def test_a_raising_write_costs_no_other_entity_its_return(
     for mac in (52111, 48770):
         buzzer = module_unique_id(mac, "_buzzer")
         assert hass.states.get(entity_id_of(hass, "siren", buzzer))
+
+
+async def test_a_removed_object_stops_following_its_module(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A verdict raises nothing for its entities, and their listeners go."""
+    await setup_integration(hass, mock_config_entry)
+    listeners = mock_config_entry.runtime_data.health._listeners
+    before = len(listeners)
+    built = [
+        record
+        for record in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if record.disabled_by is None
+        and (record.unique_id == COVER or record.unique_id.startswith(f"{COVER}_"))
+    ]
+    assert built
+
+    # The verdict arrives while the batch that removes the entities waits.
+    emit(mock_client, ObjectRemoved(object=mock_client.objects.pop(83)))
+    set_online(mock_client, False)
+    await _settle(hass)
+    set_online(mock_client, True)
+    await hass.async_block_till_done()
+
+    assert len(listeners) == before - len(built)
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 async def test_the_notice_comes_after_fifteen_minutes(

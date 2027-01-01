@@ -150,7 +150,7 @@ class AmpioIdentifyButton(AmpioModuleEntity, ButtonEntity):
     tree, which answers the administrator login alone, so this entity is
     built on that account alone. The module holds identify until a stop
     frame, which this entity sends after ``IDENTIFY_HOLD_SECONDS``. No
-    readback exists, so the state is never more than the connection.
+    readback exists, so the state is never more than availability.
     """
 
     _attr_device_class = ButtonDeviceClass.IDENTIFY

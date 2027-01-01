@@ -131,7 +131,7 @@ An administrator can still hold or release this cover's roller lock through the 
 
 If the message says that the module does not support the roller lock, that module cannot perform this action. An older module generation can accept ordinary cover commands without supporting lock commands. There is no integration setting that enables this hardware function.
 
-If the module has not answered a description request since the integration started, make sure that the module is online. Reload the Ampio integration to request its descriptions again. The module must answer before the action can send a lock command.
+If the module has not answered a description request since the integration started, make sure that the module is online. Reload the Ampio integration to request its descriptions again. The integration also requests them when the module comes back online. The module must answer before the action can send a lock command.
 
 If no unique module row matches the cover, open Ampio Designer. Restore the missing module row or give each device its own MAC address. Save the changes.
 
@@ -172,6 +172,8 @@ You need the administrator login for this. The M-SERV does not send the state of
 **Fix:** Check that the module has power and that its CAN bus cable is connected. A module that has power can also hang, and switching its power off and on can bring it back. If you have to work on mains wiring, ask your installer. The entities come back on their own when the module responds again, and the repair goes away.
 
 If you disconnected the module on purpose, select Ignore on the repair. Each module has a repair of its own, so this hides the notice of that module only. The notice shows again if the module comes back and later stops responding again. After a restart of Home Assistant, a repair you did not ignore returns once the module has been offline for another 15 minutes.
+
+If the module still works, for example because its wall buttons or the Ampio app still control it, the M-SERV reports it wrongly. Open an issue and attach the diagnostics download, as described in [debugging.md](debugging.md#the-diagnostics-download). In the download, the module's row under `snapshot.modules` shows `online` beside `last_seen`, and `false` with a recent `last_seen` is the evidence. Until this is fixed, a standard account keeps the entities available because it does not get the state, but it has none of the [administrator-only entities](#the-administrator-only-entities-are-gone). The module state has been checked on one M-SERV version only.
 
 ## A module shows no last-seen time in the diagnostics
 

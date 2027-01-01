@@ -901,8 +901,8 @@ class AmpioData:
             _LOGGER.warning(
                 "No capability data for Ampio modules %s after the Designer "
                 "description sweep. Their buzzer, Unlock touch, and panel lights "
-                "are left out until the module comes back online or a reload "
-                "sweeps again",
+                "are left out until the module goes offline and comes back, or a "
+                "reload sweeps again",
                 ", ".join(format_mac(mac) for mac in missing),
             )
 
