@@ -205,6 +205,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AmpioConfigEntry) -> Non
         async_report_not_configured(hass, entry, RefusedRows.from_event(event))
 
     entry.async_on_unload(client.subscribe(_not_configured, of=NotConfigured))
+    entry.async_on_unload(entry.runtime_data.health.async_start())
 
     # The subscription starts before the platforms load. An event that lands
     # while a platform is still loading queues its id like any other, and a

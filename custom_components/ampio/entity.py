@@ -153,11 +153,12 @@ class AmpioEntity(AmpioBaseEntity):
         self.async_on_remove(
             client.subscribe(self._push_received, of=AvailabilityChanged)
         )
+        self.async_on_remove(self._data.health.async_listen(self._health_changed))
 
     @callback
     @override
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Keep the subscriptions, which follow the object and the connection."""
+        """Keep the subscriptions, which follow the object, module and connection."""
         super().async_entity_id_changed(old_entity_id)
 
     @callback
@@ -166,6 +167,12 @@ class AmpioEntity(AmpioBaseEntity):
     ) -> None:
         """Write state when the backing object or the connection changes."""
         self.async_write_ha_state()
+
+    @callback
+    def _health_changed(self, mac: int) -> None:
+        """Write state when the object's module goes offline or comes back."""
+        if self._served and mac == self._object.address.mac:
+            self.async_write_ha_state()
 
     @property
     def _served(self) -> bool:
@@ -186,7 +193,7 @@ class AmpioEntity(AmpioBaseEntity):
     @property
     @override
     def available(self) -> bool:
-        """Available while the broker is connected and the object is still served.
+        """Available while connected, the object served and its module not offline.
 
         The library's admission door evicts a hidden row before any
         consumer sees it, so a Designer delete reads the same on either
@@ -194,7 +201,11 @@ class AmpioEntity(AmpioBaseEntity):
         left for an entity to read, and no tier the delete signal differs
         on.
         """
-        return self._data.client.available and self._served
+        return (
+            self._data.client.available
+            and self._served
+            and not self._data.health.is_offline(self._object.address.mac)
+        )
 
 
 class AmpioModuleEntity(AmpioBaseEntity):
@@ -208,9 +219,9 @@ class AmpioModuleEntity(AmpioBaseEntity):
     it at all. It is the argument the module commands take, and
     ``_require_module_id`` resolves it at call time.
 
-    Availability follows the connection and nothing else. A reading of
-    module data whose catalogue row is missing reports an unknown value,
-    and the entity stays available.
+    Availability follows the connection and the module's ``online``
+    verdict. A missing catalogue row takes no entity down: a reading of
+    module data then reports an unknown value.
     """
 
     def __init__(self, data: AmpioData, mac: int, *, key_suffix: str) -> None:
@@ -238,7 +249,8 @@ class AmpioModuleEntity(AmpioBaseEntity):
         a surface that reports module data asks
         ``AmpioData.module_row_for`` with ``self._mac`` instead and reports
         an unknown reading on None. Losing the connection is what makes the
-        entity unavailable; a missing catalogue row does not.
+        entity unavailable, as does an offline verdict; a missing catalogue
+        row does not.
 
         Never cached. The row id is reassigned when a module is replaced,
         while the mac this entity keys on survives the swap.
@@ -253,17 +265,18 @@ class AmpioModuleEntity(AmpioBaseEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Follow the connection, which is what availability reads."""
+        """Follow the connection and the module, which availability reads."""
         self.async_on_remove(
             self._data.client.subscribe(
                 self._connection_changed, of=AvailabilityChanged
             )
         )
+        self.async_on_remove(self._data.health.async_listen(self._health_changed))
 
     @callback
     @override
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Keep the subscription, which follows the connection."""
+        """Keep the subscriptions, which follow the connection and the module."""
         super().async_entity_id_changed(old_entity_id)
 
     @callback
@@ -271,8 +284,16 @@ class AmpioModuleEntity(AmpioBaseEntity):
         """Write state when the connection comes up or goes down."""
         self.async_write_ha_state()
 
+    @callback
+    def _health_changed(self, mac: int) -> None:
+        """Write state when this module goes offline or comes back."""
+        if mac == self._mac:
+            self.async_write_ha_state()
+
     @property
     @override
     def available(self) -> bool:
-        """Available while the broker is connected."""
-        return self._data.client.available
+        """Available while the broker is connected and the module not offline."""
+        return self._data.client.available and not self._data.health.is_offline(
+            self._mac
+        )

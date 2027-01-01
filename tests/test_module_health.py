@@ -1,0 +1,200 @@
+"""Tests for the module state the Ampio integration follows."""
+
+from dataclasses import replace
+import logging
+from unittest.mock import MagicMock
+
+from ampio_mqtt import AccessTier, ModuleUpdated, ObjectUpdated, parse_module_address
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+
+from . import setup_integration
+from .conftest import (
+    emit,
+    entity_id_of,
+    module_unique_id,
+    set_access_tier,
+    set_online,
+    unique_id,
+)
+
+COVER = unique_id(83)
+IDENTIFY = module_unique_id(52111, "_identify")
+LOGGER_NAME = "custom_components.ampio.module_health"
+
+
+def _states(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    states = [hass.states.get(entity_id) for entity_id in entity_ids]
+    return [state.state for state in states if state is not None]
+
+
+def _records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == LOGGER_NAME]
+
+
+def _subscriptions(client: MagicMock) -> list[object]:
+    return [
+        listener
+        for listener, _, _ in client.live_subscriptions
+        if listener.__module__ == LOGGER_NAME
+    ]
+
+
+async def test_an_offline_module_takes_its_entities_down_and_back(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Object entities and module entities follow the module, and the hub's do not."""
+    await setup_integration(hass, mock_config_entry)
+    ids = [entity_id_of(hass, "cover", COVER), entity_id_of(hass, "button", IDENTIFY)]
+    # The M-SERV's own object, a scene, and the bus event entity.
+    hub_ids = [
+        entity_id_of(hass, "switch", unique_id(121)),
+        entity_id_of(hass, "scene", "scene_5"),
+        entity_id_of(hass, "event", "bus_event"),
+    ]
+    before = _states(hass, hub_ids)
+    assert STATE_UNAVAILABLE not in [*before, *_states(hass, ids)]
+
+    set_online(mock_client, False)
+    await hass.async_block_till_done()
+    assert _states(hass, ids) == [STATE_UNAVAILABLE] * 2
+    assert _states(hass, hub_ids) == before
+
+    set_online(mock_client, True)
+    await hass.async_block_till_done()
+    assert STATE_UNAVAILABLE not in _states(hass, ids)
+
+
+async def test_an_unknown_state_changes_nothing(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A module the M-SERV gives no verdict on stays available."""
+    await setup_integration(hass, mock_config_entry)
+    cover = entity_id_of(hass, "cover", COVER)
+
+    set_online(mock_client, False)
+    await hass.async_block_till_done()
+    set_online(mock_client, None)
+    await hass.async_block_till_done()
+
+    assert STATE_UNAVAILABLE not in _states(hass, [cover])
+
+
+async def test_a_module_offline_at_setup(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Its entities start unavailable, and the log names it once."""
+    mock_client.modules[17] = replace(mock_client.modules[17], online=False)
+
+    await setup_integration(hass, mock_config_entry)
+
+    cover = entity_id_of(hass, "cover", COVER)
+    assert _states(hass, [cover]) == [STATE_UNAVAILABLE]
+    assert [record.levelno for record in _records(caplog)] == [logging.WARNING]
+
+
+async def test_a_moved_object_follows_its_new_module(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The object's address decides which module it follows."""
+    await setup_integration(hass, mock_config_entry)
+    cover = entity_id_of(hass, "cover", COVER)
+    set_online(mock_client, False)
+    await hass.async_block_till_done()
+
+    moved = replace(
+        mock_client.objects[83], address=parse_module_address("0_be82_5_0_3")
+    )
+    mock_client.objects[83] = moved
+    emit(mock_client, ObjectUpdated(moved))
+    await hass.async_block_till_done()
+
+    assert STATE_UNAVAILABLE not in _states(hass, [cover])
+
+
+async def test_a_mac_that_leaves_its_row_is_no_longer_offline(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A row that takes another mac leaves no verdict on the old one."""
+    await setup_integration(hass, mock_config_entry)
+    cover = entity_id_of(hass, "cover", COVER)
+    set_online(mock_client, False)
+    await hass.async_block_till_done()
+
+    module = replace(mock_client.modules[17], mac=999)
+    mock_client.modules[17] = module
+    emit(mock_client, ModuleUpdated(module))
+    await hass.async_block_till_done()
+
+    assert STATE_UNAVAILABLE not in _states(hass, [cover])
+
+
+async def test_the_log_names_each_change_once(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One warning on the loss of a module, and one info line on its return."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    await setup_integration(hass, mock_config_entry)
+
+    set_online(mock_client, True)
+    assert not _records(caplog)
+
+    set_online(mock_client, False)
+    set_online(mock_client, False)
+    [lost] = _records(caplog)
+    assert lost.levelno == logging.WARNING
+    assert "m-sens salon" in lost.getMessage()
+    assert "0xCB8F" in lost.getMessage()
+
+    set_online(mock_client, True)
+    [_, back] = _records(caplog)
+    assert back.levelno == logging.INFO
+    assert "m-sens salon" in back.getMessage()
+    assert "0xCB8F" in back.getMessage()
+
+
+async def test_a_standard_account_watches_no_module(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The module catalogue is not served, so nothing subscribes to it."""
+    set_access_tier(mock_client, AccessTier.RESTRICTED)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert not _subscriptions(mock_client)
+    cover = entity_id_of(hass, "cover", COVER)
+    assert STATE_UNAVAILABLE not in _states(hass, [cover])
+
+
+async def test_the_module_watch_ends_with_the_entry(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """An unload drops the subscription an administrator account holds."""
+    await setup_integration(hass, mock_config_entry)
+    assert _subscriptions(mock_client)
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not _subscriptions(mock_client)

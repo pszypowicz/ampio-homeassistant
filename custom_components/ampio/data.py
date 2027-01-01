@@ -34,6 +34,7 @@ from homeassistant.helpers.entity_platform import (
 )
 
 from .const import BUS_EVENT_KEY, DOMAIN, MODULE_KEY_PREFIX, MODULE_KEY_STEM
+from .module_health import ModuleHealth
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -225,6 +226,7 @@ class AmpioData:
         self.admin: AmpioAdminClient | None = (
             client if isinstance(client, AmpioAdminClient) else None
         )
+        self.health = ModuleHealth(hass, entry, self.admin)
         # The rows the library's admission door refuses, so that the
         # repair can name them. Setup writes what it caught at connect,
         # and the ``NotConfigured`` event keeps it current: the library
