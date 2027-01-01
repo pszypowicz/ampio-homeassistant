@@ -34,6 +34,7 @@ from homeassistant.helpers.entity_platform import (
 )
 
 from .const import BUS_EVENT_KEY, DOMAIN, MODULE_KEY_PREFIX, MODULE_KEY_STEM
+from .module_health import ModuleHealth
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -225,6 +226,7 @@ class AmpioData:
         self.admin: AmpioAdminClient | None = (
             client if isinstance(client, AmpioAdminClient) else None
         )
+        self.health = ModuleHealth(hass, entry, self.admin, self.async_request_sweep)
         # The rows the library's admission door refuses, so that the
         # repair can name them. Setup writes what it caught at connect,
         # and the ``NotConfigured`` event keeps it current: the library
@@ -258,6 +260,9 @@ class AmpioData:
         self._fingerprints: dict[int, Fingerprint] = {}
         # The object keys queued for the next batch, by object id.
         self._pending: dict[int, str] = {}
+        # The macs of running modules that had no capability entry, queued
+        # for a batch to sweep.
+        self._sweep_requests: set[int] = set()
         # The objects whose misparent warning is logged, so that a batch
         # does not repeat it while the child stays where it is.
         self._warned_misparented: set[int] = set()
@@ -613,9 +618,12 @@ class AmpioData:
 
         Setup hands the report over once the platforms have loaded and
         then raises the card itself, so the handover is what says the
-        setup pass owns the first one.
+        setup pass owns the first one. A sweep asked for during setup is
+        queued here.
         """
         self._report = report
+        if self._sweep_requests:
+            self._debouncer.async_schedule_call()
 
     @callback
     def async_report_records(self) -> None:
@@ -666,6 +674,18 @@ class AmpioData:
         Nothing is queued before setup hands the report over, because the
         setup pass builds the tree from the catalogue it has just read.
         """
+        if self._report is not None:
+            self._debouncer.async_schedule_call()
+
+    @callback
+    def async_request_sweep(self, mac: int) -> None:
+        """Queue a sweep for the module on ``mac``, which has no capability entry.
+
+        A module that has answered no sweep has none, so its gated controls
+        are not built. A request made during setup is kept until
+        ``async_mark_ready``.
+        """
+        self._sweep_requests.add(mac)
         if self._report is not None:
             self._debouncer.async_schedule_call()
 
@@ -734,7 +754,7 @@ class AmpioData:
                 return
             pending, self._pending = self._pending, {}
             buildable = False
-            new_macs: list[int] = []
+            sweep_macs: list[int] = []
             for oid in pending:
                 obj = self.client.objects.get(oid)
                 if obj is None:
@@ -749,8 +769,20 @@ class AmpioData:
                 # module, such as one whose row the door refused at the
                 # last setup, would read as outgrown.
                 if (mac := self.ensure_module_device(obj)) is not None:
-                    new_macs.append(mac)
+                    sweep_macs.append(mac)
                 buildable = True
+            # A batch that runs during setup leaves the requests queued. The
+            # capability map is read here, because a sweep since the request
+            # may have filled the entry.
+            if self._report is not None and (admin := self.admin) is not None:
+                requested, self._sweep_requests = self._sweep_requests, set()
+                sweep_macs.extend(
+                    mac
+                    for mac in requested
+                    if mac in self.module_device_ids
+                    and mac not in sweep_macs
+                    and mac not in admin.capabilities
+                )
             # An entity reads the room map when it is built, so the map is
             # refreshed before the factories run.
             if buildable:
@@ -785,16 +817,16 @@ class AmpioData:
                     # Awaited, so that the platform's table holds the entities
                     # before the batch ends.
                     await registration.platform.async_add_entities(to_add)
-            # A module device this batch created has no entry in the
-            # capability map, because the last sweep ran before the module
-            # was in the tree, and the gated module factories read that
-            # map. One sweep covers every new mac in the batch. It runs
+            # The gated module factories read the capability map. A module
+            # device this batch created has no entry in it, because the last
+            # sweep ran before the module was in the tree, and a requested
+            # mac has none either. One sweep covers every such mac. It runs
             # after the object entities are built, so a slow reply cannot
             # delay those, but it holds the lock for up to both reply
             # timeouts, so the module controls, the report, and the next
             # batch wait for it.
-            if new_macs and (admin := self.admin) is not None:
-                await self._async_abandonable(self._async_sweep_for(admin, new_macs))
+            if sweep_macs and (admin := self.admin) is not None:
+                await self._async_abandonable(self._async_sweep_for(admin, sweep_macs))
                 if self._stopping:
                     return
             # The module entities follow the objects' rule, expected
@@ -849,25 +881,28 @@ class AmpioData:
             self.async_report_records()
 
     async def _async_sweep_for(
-        self, admin: AmpioAdminClient, new_macs: list[int]
+        self, admin: AmpioAdminClient, sweep_macs: list[int]
     ) -> None:
-        """Run the description sweep again for the module devices a batch added.
+        """Run the description sweep again, and warn about the modules it misses.
 
-        A new module with no capability entry after the sweep, failed or
-        completed, goes without its capability-gated controls and the
-        roller lock action on its covers, and a warning names it. A module
-        that has an entry gets its controls from it and no warning, even
-        when this sweep left it out. The batch goes on either way, so the
-        Identify button and the object entities still stand.
+        The batch asks for a module it added to the tree and for a module
+        that starts running with no capability entry. One with no capability
+        entry after this sweep, failed or completed, goes without its
+        capability-gated controls and the roller lock action on its covers,
+        and a warning names it. A module that has an entry gets its controls
+        from it and no warning, even when this sweep left it out. The batch
+        goes on either way, so the Identify button and the object entities
+        still stand.
         """
         with suppress(AmpioConnectionError, AmpioTimeoutError):
             await admin.resolve_records()
-        missing = [mac for mac in new_macs if mac not in admin.capabilities]
+        missing = [mac for mac in sweep_macs if mac not in admin.capabilities]
         if missing:
             _LOGGER.warning(
-                "No capability data for new Ampio modules %s after the Designer "
+                "No capability data for Ampio modules %s after the Designer "
                 "description sweep. Their buzzer, Unlock touch, and panel lights "
-                "are left out until a reload sweeps again",
+                "are left out until the module goes offline and comes back, or a "
+                "reload sweeps again",
                 ", ".join(format_mac(mac) for mac in missing),
             )
 

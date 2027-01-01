@@ -64,6 +64,7 @@ DIAGNOSTICS_SNAPSHOT = {
             "temperature": 31.5,
             "mac_group": 0,
             "parent": "",
+            "online": True,
         },
         {
             "id": 17,
@@ -75,6 +76,7 @@ DIAGNOSTICS_SNAPSHOT = {
             "temperature": None,
             "mac_group": 0,
             "parent": "",
+            "online": None,
         },
     ],
     # The library keeps only the parsed values of the info reply, so the

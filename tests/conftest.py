@@ -21,6 +21,7 @@ from ampio_mqtt import (
     AmpioServerInfo,
     CoverParameters,
     ModuleFunction,
+    ModuleUpdated,
     PanelLightSignal,
     PanelSettings,
     RecordSweep,
@@ -580,6 +581,13 @@ def mock_setup_entry() -> Generator[MagicMock]:
     """Patch the entry setup so config-flow tests don't run real setup."""
     with patch("custom_components.ampio.async_setup_entry", return_value=None) as mock:
         yield mock
+
+
+def set_online(client: MagicMock, online: bool | None, module_id: int = 17) -> None:
+    """Report a module's state the way the library does."""
+    module = replace(client.modules[module_id], online=online)
+    client.modules[module_id] = module
+    emit(client, ModuleUpdated(module))
 
 
 def with_buzzer(client: MagicMock, module_id: int = 17) -> None:
