@@ -59,7 +59,7 @@ If the "Delete" button is not offered, the integration still creates that entity
 
 **Check:** The Settings page shows a repair titled "Ampio objects this version cannot read", and it lists Ampio object ids. Those objects have no working entities. The log carries a warning that starts "Ampio objects" and names the same ids. The objects use a module address in a shape this version of the integration does not read yet, so nothing in Ampio Designer or Home Assistant changes it.
 
-**Fix:** Download the diagnostics as described in [debugging.md](debugging.md) and open an issue with the file attached. The `snapshot.unrecognized` block lists each of these objects with its module address and type, which is what support for them needs, and the file carries no object, room, or module name. Every other object keeps working in the meantime. Once a version that reads these addresses is installed, the objects load on their own and the repair goes away.
+**Fix:** Download the diagnostics as described in [debugging.md](debugging.md) and open an issue with the file attached. The `snapshot.unrecognized` block lists each of these objects with its module address and type, which is what support for them needs, and the file carries no object, room, or module name. Every other object keeps working in the meantime. Once a version that reads these addresses is installed, the objects load on their own and the repair goes away. Until then you can select Ignore on the repair. It stays hidden after a restart, and it shows again when the list of objects changes.
 
 ## I changed my Ampio password
 
