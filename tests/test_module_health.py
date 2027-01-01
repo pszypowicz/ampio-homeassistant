@@ -4,12 +4,20 @@ from dataclasses import replace
 import logging
 from unittest.mock import MagicMock
 
-from ampio_mqtt import AccessTier, ModuleUpdated, ObjectUpdated, parse_module_address
+from ampio_mqtt import (
+    AccessTier,
+    ModuleRemoved,
+    ModuleUpdated,
+    ObjectUpdated,
+    parse_module_address,
+)
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 from .conftest import (
@@ -27,8 +35,16 @@ LOGGER_NAME = "custom_components.ampio.module_health"
 
 
 def _states(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
-    states = [hass.states.get(entity_id) for entity_id in entity_ids]
-    return [state.state for state in states if state is not None]
+    states = []
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        assert state is not None, f"{entity_id} has no state"
+        states.append(state.state)
+    return states
+
+
+def _levels(caplog: pytest.LogCaptureFixture) -> list[int]:
+    return [record.levelno for record in _records(caplog)]
 
 
 def _records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -81,6 +97,7 @@ async def test_an_unknown_state_changes_nothing(
 
     set_online(mock_client, False)
     await hass.async_block_till_done()
+    assert _states(hass, [cover]) == [STATE_UNAVAILABLE]
     set_online(mock_client, None)
     await hass.async_block_till_done()
 
@@ -113,6 +130,7 @@ async def test_a_moved_object_follows_its_new_module(
     cover = entity_id_of(hass, "cover", COVER)
     set_online(mock_client, False)
     await hass.async_block_till_done()
+    assert _states(hass, [cover]) == [STATE_UNAVAILABLE]
 
     moved = replace(
         mock_client.objects[83], address=parse_module_address("0_be82_5_0_3")
@@ -122,6 +140,61 @@ async def test_a_moved_object_follows_its_new_module(
     await hass.async_block_till_done()
 
     assert STATE_UNAVAILABLE not in _states(hass, [cover])
+
+
+async def test_an_object_moved_onto_an_offline_module_goes_down(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The object takes the verdict of the module it moves to."""
+    await setup_integration(hass, mock_config_entry)
+    cover = entity_id_of(hass, "cover", COVER)
+    set_online(mock_client, False, module_id=3)
+    await hass.async_block_till_done()
+    assert STATE_UNAVAILABLE not in _states(hass, [cover])
+
+    moved = replace(
+        mock_client.objects[83], address=parse_module_address("0_be82_5_0_3")
+    )
+    mock_client.objects[83] = moved
+    emit(mock_client, ObjectUpdated(moved))
+    await hass.async_block_till_done()
+
+    assert _states(hass, [cover]) == [STATE_UNAVAILABLE]
+
+
+async def test_an_unchanged_verdict_writes_no_state(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A module update that keeps ``online`` leaves the entities alone."""
+    await setup_integration(hass, mock_config_entry)
+    set_online(mock_client, True)
+    await hass.async_block_till_done()
+    # The module's own sensors write on every update, for their readings.
+    entity_ids = [
+        entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            er.async_get(hass), mock_config_entry.entry_id
+        )
+        if entry.disabled_by is None
+        and not entry.unique_id.endswith(("_voltage", "_temperature"))
+    ]
+
+    def reported() -> list[float]:
+        states = [hass.states.get(entity_id) for entity_id in entity_ids]
+        return [state.last_reported_timestamp for state in states if state]
+
+    before = reported()
+    assert len(before) == len(entity_ids)
+    freezer.tick(1)
+    set_online(mock_client, True)
+    await hass.async_block_till_done()
+
+    assert reported() == before
 
 
 async def test_a_mac_that_leaves_its_row_is_no_longer_offline(
@@ -134,6 +207,7 @@ async def test_a_mac_that_leaves_its_row_is_no_longer_offline(
     cover = entity_id_of(hass, "cover", COVER)
     set_online(mock_client, False)
     await hass.async_block_till_done()
+    assert _states(hass, [cover]) == [STATE_UNAVAILABLE]
 
     module = replace(mock_client.modules[17], mac=999)
     mock_client.modules[17] = module
@@ -198,3 +272,54 @@ async def test_the_module_watch_ends_with_the_entry(
     await hass.async_block_till_done()
 
     assert not _subscriptions(mock_client)
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "levels"),
+    [
+        ((False, None, True), [logging.WARNING, logging.INFO]),
+        ((False, None, False), [logging.WARNING]),
+        ((None, True), []),
+    ],
+    ids=["back after a silence", "still offline after a silence", "first verdict"],
+)
+async def test_an_outage_is_logged_once_across_a_silence(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    verdicts: tuple[bool | None, ...],
+    levels: list[int],
+) -> None:
+    """A dropped verdict neither ends an outage nor starts one."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    await setup_integration(hass, mock_config_entry)
+
+    for verdict in verdicts:
+        set_online(mock_client, verdict)
+
+    assert _levels(caplog) == levels
+
+
+@pytest.mark.parametrize("verdict", [False, None], ids=["offline", "silent"])
+async def test_a_removed_row_is_forgotten(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    verdict: bool | None,
+) -> None:
+    """A row that comes back offline is a new outage, and its removal logs nothing."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    await setup_integration(hass, mock_config_entry)
+    set_online(mock_client, False)
+    set_online(mock_client, verdict)
+
+    module = mock_client.modules.pop(17)
+    emit(mock_client, ModuleRemoved(module))
+    assert _levels(caplog) == [logging.WARNING]
+
+    mock_client.modules[17] = module
+    set_online(mock_client, False)
+
+    assert _levels(caplog) == [logging.WARNING] * 2

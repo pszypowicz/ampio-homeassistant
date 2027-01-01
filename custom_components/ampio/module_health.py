@@ -33,6 +33,10 @@ class ModuleHealth:
         self._admin = admin
         # ``online`` by override mac, as of the last module event.
         self._online: dict[int, bool | None] = {}
+        # The macs with a logged outage and no logged return. The library
+        # drops every verdict to None when the state messages stop, which
+        # neither ends an outage nor starts another.
+        self._warned: set[int] = set()
         self._listeners: list[Callable[[int], None]] = []
 
     @callback
@@ -79,6 +83,8 @@ class ModuleHealth:
         """
         previous = self._online
         self._online = {module.mac: module.online for module in admin.modules.values()}
+        # A mac that no row carries is forgotten, whatever its last verdict.
+        self._warned &= self._online.keys()
         for mac in previous.keys() | self._online.keys():
             old, new = previous.get(mac), self._online.get(mac)
             if old != new:
@@ -86,19 +92,26 @@ class ModuleHealth:
 
     @callback
     def _async_changed(self, mac: int, old: bool | None, new: bool | None) -> None:
-        """Log a loss or a return, and tell the listeners if ``is_offline`` moved."""
-        if (old is False) == (new is False):
-            return
-        # A verdict that is dropped rather than turned to True is no return.
-        if new is not None:
-            module = self._entry.runtime_data.module_row_for(mac)
-            name = module.nazwa_urzadzenia if module else None
-            _LOGGER.log(
-                logging.INFO if new else logging.WARNING,
-                "Ampio module %s (%s) is %s",
-                name or "without a name",
-                format_mac(mac),
-                "online again" if new else "offline",
-            )
-        for listener in list(self._listeners):
-            listener(mac)
+        """Log an outage or its end, and tell the listeners if ``is_offline`` moved."""
+        if new is False and mac not in self._warned:
+            self._warned.add(mac)
+            self._log(logging.WARNING, mac, "offline")
+        elif new is True and mac in self._warned:
+            self._warned.remove(mac)
+            self._log(logging.INFO, mac, "online again")
+        if (old is False) != (new is False):
+            for listener in list(self._listeners):
+                listener(mac)
+
+    @callback
+    def _log(self, level: int, mac: int, change: str) -> None:
+        """Write one line that names the module on ``mac``."""
+        module = self._entry.runtime_data.module_row_for(mac)
+        name = module.nazwa_urzadzenia if module else None
+        _LOGGER.log(
+            level,
+            "Ampio module %s (%s) is %s",
+            name or "without a name",
+            format_mac(mac),
+            change,
+        )
