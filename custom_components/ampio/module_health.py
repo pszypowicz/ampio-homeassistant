@@ -26,11 +26,17 @@ class ModuleHealth:
         hass: HomeAssistant,
         entry: AmpioConfigEntry,
         admin: AmpioAdminClient | None,
+        on_return: Callable[[int], None],
     ) -> None:
-        """Hold no verdict until ``async_start`` reads the rows."""
+        """Hold no verdict until ``async_start`` reads the rows.
+
+        ``on_return`` gets the mac of each module that starts running with no
+        capability entry.
+        """
         self._hass = hass
         self._entry = entry
         self._admin = admin
+        self._on_return = on_return
         # ``online`` by override mac, as of the last module event.
         self._online: dict[int, bool | None] = {}
         # The macs with a logged outage and no logged return. The library
@@ -85,23 +91,32 @@ class ModuleHealth:
         self._online = {module.mac: module.online for module in admin.modules.values()}
         # A mac that no row carries is forgotten, whatever its last verdict.
         self._warned &= self._online.keys()
+        moved: list[int] = []
         for mac in previous.keys() | self._online.keys():
             old, new = previous.get(mac), self._online.get(mac)
             if old != new:
-                self._async_changed(mac, old, new)
+                self._async_changed(admin, mac, new)
+                if (old is False) != (new is False):
+                    moved.append(mac)
+        # The listeners run after every changed module is handled, so one
+        # that raises costs no other module its log line or its request.
+        for mac in moved:
+            for listener in list(self._listeners):
+                listener(mac)
 
     @callback
-    def _async_changed(self, mac: int, old: bool | None, new: bool | None) -> None:
-        """Log an outage or its end, and tell the listeners if ``is_offline`` moved."""
+    def _async_changed(
+        self, admin: AmpioAdminClient, mac: int, new: bool | None
+    ) -> None:
+        """Log an outage or its end, and report a module that needs a sweep."""
         if new is False and mac not in self._warned:
             self._warned.add(mac)
             self._log(logging.WARNING, mac, "offline")
         elif new is True and mac in self._warned:
             self._warned.remove(mac)
             self._log(logging.INFO, mac, "online again")
-        if (old is False) != (new is False):
-            for listener in list(self._listeners):
-                listener(mac)
+        if new is True and mac not in admin.capabilities:
+            self._on_return(mac)
 
     @callback
     def _log(self, level: int, mac: int, change: str) -> None:

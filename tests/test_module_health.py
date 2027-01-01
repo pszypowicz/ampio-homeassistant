@@ -1,36 +1,44 @@
 """Tests for the module state the Ampio integration follows."""
 
 from dataclasses import replace
+from datetime import timedelta
 import logging
 from unittest.mock import MagicMock
 
 from ampio_mqtt import (
     AccessTier,
+    AmpioScene,
     ModuleRemoved,
     ModuleUpdated,
     ObjectUpdated,
+    RecordSweep,
     parse_module_address,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import setup_integration
 from .conftest import (
+    DEFAULT_SCENES,
+    EMPTY_SWEEP,
     emit,
     entity_id_of,
     module_unique_id,
     set_access_tier,
     set_online,
     unique_id,
+    with_buzzer,
 )
 
 COVER = unique_id(83)
 IDENTIFY = module_unique_id(52111, "_identify")
+BUZZER = module_unique_id(52111, "_buzzer")
 LOGGER_NAME = "custom_components.ampio.module_health"
 
 
@@ -57,6 +65,12 @@ def _subscriptions(client: MagicMock) -> list[object]:
         for listener, _, _ in client.live_subscriptions
         if listener.__module__ == LOGGER_NAME
     ]
+
+
+async def _settle(hass: HomeAssistant) -> None:
+    """Let a queued batch run to its end."""
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def test_an_offline_module_takes_its_entities_down_and_back(
@@ -323,3 +337,137 @@ async def test_a_removed_row_is_forgotten(
     set_online(mock_client, False)
 
     assert _levels(caplog) == [logging.WARNING] * 2
+
+
+async def test_a_returning_module_gets_its_missing_controls(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A return with no capability data sweeps once more and builds the controls."""
+    await setup_integration(hass, mock_config_entry)
+    assert mock_client.resolve_records.await_count == 1
+
+    async def _sweep() -> RecordSweep:
+        with_buzzer(mock_client)
+        return EMPTY_SWEEP
+
+    mock_client.resolve_records.side_effect = _sweep
+    set_online(mock_client, False)
+    set_online(mock_client, True)
+    await _settle(hass)
+
+    assert mock_client.resolve_records.await_count == 2
+    assert hass.states.get(entity_id_of(hass, "siren", BUZZER))
+
+
+async def test_a_returning_module_with_known_controls_sweeps_nothing(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A module with a capability entry needs no second sweep."""
+    with_buzzer(mock_client)
+    await setup_integration(hass, mock_config_entry)
+
+    set_online(mock_client, False)
+    set_online(mock_client, True)
+    await _settle(hass)
+
+    assert mock_client.resolve_records.await_count == 1
+
+
+async def test_a_module_still_without_controls_is_swept_once_per_return(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A repeated report of a running module asks for no further sweep."""
+    await setup_integration(hass, mock_config_entry)
+
+    set_online(mock_client, True)
+    await _settle(hass)
+    set_online(mock_client, True)
+    await _settle(hass)
+
+    assert mock_client.resolve_records.await_count == 2
+
+
+async def test_a_return_during_setup_waits_for_the_end_of_setup(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A batch inside setup leaves the request, and one after setup sweeps."""
+    during_setup: list[int] = []
+
+    async def _fetch_scenes() -> list[AmpioScene]:
+        set_online(mock_client, True)
+        await mock_config_entry.runtime_data._async_reconcile()
+        during_setup.append(mock_client.resolve_records.await_count)
+        return list(DEFAULT_SCENES)
+
+    mock_client.fetch_scenes.side_effect = _fetch_scenes
+    await setup_integration(hass, mock_config_entry)
+    await _settle(hass)
+
+    assert during_setup == [1]
+    assert mock_client.resolve_records.await_count == 2
+
+
+async def test_a_module_running_at_setup_sweeps_nothing_more(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A verdict read ahead of the setup sweep costs no sweep of its own."""
+    set_online(mock_client, True)
+
+    async def _sweep() -> RecordSweep:
+        with_buzzer(mock_client)
+        return EMPTY_SWEEP
+
+    mock_client.resolve_records.side_effect = _sweep
+    await setup_integration(hass, mock_config_entry)
+    await _settle(hass)
+
+    assert mock_client.resolve_records.await_count == 1
+
+
+async def test_a_raising_listener_costs_no_other_module_its_sweep(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Every changed module is logged and asked for before a listener is called."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    other = replace(
+        mock_client.objects[83],
+        id=200,
+        address=parse_module_address("0_be82_5_0_3"),
+    )
+    mock_client.objects[other.id] = other
+    await setup_integration(hass, mock_config_entry)
+    set_online(mock_client, False)
+    set_online(mock_client, False, module_id=3)
+
+    def _raise(mac: int) -> None:
+        raise RuntimeError(mac)
+
+    async def _sweep() -> RecordSweep:
+        with_buzzer(mock_client)
+        with_buzzer(mock_client, module_id=3)
+        return EMPTY_SWEEP
+
+    mock_config_entry.runtime_data.health.async_listen(_raise)
+    mock_client.resolve_records.side_effect = _sweep
+    mock_client.modules[3] = replace(mock_client.modules[3], online=True)
+    with pytest.raises(RuntimeError):
+        set_online(mock_client, True)
+    await _settle(hass)
+
+    assert _levels(caplog) == [logging.WARNING] * 2 + [logging.INFO] * 2
+    for mac in (52111, 48770):
+        buzzer = module_unique_id(mac, "_buzzer")
+        assert hass.states.get(entity_id_of(hass, "siren", buzzer))
