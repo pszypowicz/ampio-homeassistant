@@ -1,10 +1,11 @@
 """Tests for the module state the Ampio integration follows."""
 
+from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
 import json
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from ampio_mqtt import (
     AccessTier,
@@ -26,9 +27,11 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.ampio.const import DOMAIN
+from custom_components.ampio.entity import AmpioBaseEntity
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.entity import Entity
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -483,13 +486,13 @@ async def test_a_module_running_at_setup_sweeps_nothing_more(
     assert mock_client.resolve_records.await_count == 1
 
 
-async def test_a_raising_listener_costs_no_other_module_its_sweep(
+async def test_a_raising_write_costs_no_other_entity_its_return(
     hass: HomeAssistant,
     mock_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Every changed module is logged and asked for before a listener is called."""
+    """One failed write leaves every other entity and module to come back."""
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     other = replace(
         mock_client.objects[83],
@@ -498,25 +501,51 @@ async def test_a_raising_listener_costs_no_other_module_its_sweep(
     )
     mock_client.objects[other.id] = other
     await setup_integration(hass, mock_config_entry)
+
+    def _unavailable() -> set[str]:
+        return {
+            state.entity_id
+            for state in hass.states.async_all()
+            if state.state == STATE_UNAVAILABLE
+        }
+
+    before = _unavailable()
     set_online(mock_client, False)
     set_online(mock_client, False, module_id=3)
-
-    def _raise(mac: int) -> None:
-        raise RuntimeError(mac)
+    down = _unavailable() - before
+    for oid in (83, 200):
+        assert entity_id_of(hass, "cover", unique_id(oid)) in down
 
     async def _sweep() -> RecordSweep:
         with_buzzer(mock_client)
         with_buzzer(mock_client, module_id=3)
         return EMPTY_SWEEP
 
-    mock_config_entry.runtime_data.health.async_listen(_raise)
     mock_client.resolve_records.side_effect = _sweep
+    failed: list[str] = []
+
+    def _write(entity: Entity) -> None:
+        # The first write of the return fails, whichever entity makes it.
+        if not failed:
+            failed.append(entity.entity_id)
+            raise RuntimeError(entity.entity_id)
+        Entity.async_write_ha_state(entity)
+
     mock_client.modules[3] = replace(mock_client.modules[3], online=True)
-    with pytest.raises(RuntimeError):
+    # The library logs what a listener of its own raises, and goes on.
+    with (
+        patch.object(
+            AmpioBaseEntity, "async_write_ha_state", autospec=True, side_effect=_write
+        ),
+        suppress(RuntimeError),
+    ):
         set_online(mock_client, True)
     await _settle(hass)
 
-    assert _levels(caplog) == [logging.WARNING] * 2 + [logging.INFO] * 2
+    assert _unavailable() & down == set(failed)
+    assert _levels(caplog) == (
+        [logging.WARNING] * 2 + [logging.INFO] * 2 + [logging.ERROR]
+    )
     for mac in (52111, 48770):
         buzzer = module_unique_id(mac, "_buzzer")
         assert hass.states.get(entity_id_of(hass, "siren", buzzer))

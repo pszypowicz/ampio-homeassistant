@@ -151,11 +151,14 @@ class ModuleHealth:
                 self._async_changed(admin, mac, new)
                 if (old is False) != (new is False):
                     moved.append(mac)
-        # The listeners run after every changed module is handled, so one
-        # that raises costs no other module its log line or its request.
+        # No later event repeats a listener call, so one that raises must not
+        # cost the entities after it their state write.
         for mac in moved:
             for listener in list(self._listeners):
-                listener(mac)
+                try:
+                    listener(mac)
+                except Exception:
+                    _LOGGER.exception("Ampio module listener raised")
 
     @callback
     def _async_changed(
